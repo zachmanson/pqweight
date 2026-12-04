@@ -1,6 +1,19 @@
+Status: done (2026-12-04, tickets 01-04)
+
 # PQ weight/fee table and the gaps it exposed
 
 Grilled 2026-12-04 after an audit of the sizes and layouts pqweight uses. Tickets in `issues/`.
+
+## Outcome
+
+- `pqweight table [--json]` prints every Transaction shape × Signer × Pricing regime. `aggregate` and `migrate --json` report totals per regime. The Second calculation checks both in CI.
+- Headline, ML-DSA-44, September sample, blocks needed ÷ today: 8.23× (a), 6.63× (b), 3.43× (c).
+- Every fixed size reproduced against FIPS 204 Table 2 and FIPS 205 Table 2, read directly. SHRINCS sizes reproduce from the draft BIP at `ab78e53`.
+- Left open on purpose:
+  - ajtowns' 100 kB per-tx pqdata cap is noted, not modelled. 16-39% of real pqdata sits over it; any model would need a splitting rule nobody has proposed, and the cap only makes (c) worse.
+  - SHRINCS stays table-only.
+  - SLH-DSA-128f fits no PQ leaf spec that exists.
+  - `migrated_signatures` repeats `migrated_witness_size`'s match. A comment links the two, and the Second calculation catches drift.
 
 ## Goal
 

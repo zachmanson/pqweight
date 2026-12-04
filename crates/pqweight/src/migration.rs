@@ -473,7 +473,9 @@ pub fn migrate(bytes: &[u8], parameter_set: ParameterSet) -> Result<Migration, P
 }
 
 /// How many PQ signatures a mapped input's migrated witness holds, and how
-/// many items that witness has in all. Mirrors [`migrated_witness_size`].
+/// many items that witness has in all. Mirrors [`migrated_witness_size`]: a
+/// template added or changed there must change here too (the Second
+/// calculation's regime check catches a mismatch).
 fn migrated_signatures(spend_type: BaselineSpendType, input: &ParsedInput<'_>) -> (u64, u64) {
     let witness = input.witness.as_deref().unwrap_or(&[]);
     match spend_type {
@@ -534,7 +536,8 @@ fn migrated_script_sig(spend_type: BaselineSpendType, original: &[u8]) -> &[u8] 
 /// Bytes of the migrated witness for a mapped input in a migrated transaction
 /// that has a witness section: the PQ template for every spend type but the
 /// no-op ones, which keep the witness they have (an empty one if they had
-/// none).
+/// none). [`migrated_signatures`] repeats this match for the Pricing regimes:
+/// keep the two in step.
 fn migrated_witness_size(
     spend_type: BaselineSpendType,
     parameter_set: ParameterSet,

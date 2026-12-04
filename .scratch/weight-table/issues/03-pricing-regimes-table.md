@@ -30,4 +30,4 @@ Done 2026-12-04 (uncommitted at session end).
 - Ratio is weight ÷ baseline in hundredths, rounded half up (integer math, so the Python check reproduces it exactly). Under (c) it uses the non-pqdata weight.
 - Second calculation: `--table` mode, separate CI step. 27 rows, 0 mismatches; a mutated SHRINCS size was caught (3 mismatches).
 - Review: fixed a wrong sum in the doc's baseline line (4 × 104 → 4 × 94), a misplaced footnote marker, duplicated `RegimeCost` construction, a local copy of the block weight limit, escaped-string JSON (now raw strings like the rest), and added a `ratio()` unit test. Left alone: signer display names live in the library (SHRINCS rows have no CLI enum), extra JSON fields, footnote 6.
-- Open: `Signer` (PQ signer: a Parameter set or a SHRINCS row) is not in CONTEXT.md. Decide whether it earns a glossary term. FIPS 204/205 tables still unread directly (ticket 02).
+- Open items closed 2026-12-04: Signer is now a glossary term in CONTEXT.md; FIPS 204/205 tables read directly (ticket 02 Comments).
