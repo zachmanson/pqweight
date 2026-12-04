@@ -284,8 +284,8 @@ const P2SH_MULTISIG_ASSUMPTION: &str =
     "P2SH multisig spends migrate to a witness-carried script with an empty scriptSig";
 
 /// Assumption stated when any input is a P2TR script-path single-key spend
-/// (ticket 05, decision 1).
-const P2TR_SCRIPT_PATH_ASSUMPTION: &str = "migrated script-path outputs commit to the script tree's Merkle root directly (no internal key, no key path, as in BIP-360); the control block is the leaf-version byte plus the Merkle path";
+/// (ticket 05, decision 1; depth-one rule from weight-table ticket 01).
+const P2TR_SCRIPT_PATH_ASSUMPTION: &str = "migrated script-path outputs commit to the script tree's Merkle root directly (no internal key, no key path, as in BIP-360); the control block is the leaf-version byte plus the Merkle path, and a depth-zero leaf gains one 32-byte sibling hash because BIP 360 0.12.0 makes depth-zero trees anyone-can-spend";
 
 /// The assumptions that apply, in a fixed order: the base assumptions every
 /// migration states, then any specific to this parameter set, then any specific
@@ -651,7 +651,8 @@ impl SingleKeyLeafSpend<'_> {
     /// Bytes of the migrated witness `[stack items, leaf, control block]`: the
     /// signature becomes a PQ signature, the leaf's 32-byte key push becomes a
     /// PQ key push, and the control block drops the internal key, keeping the
-    /// leaf-version byte and the Merkle path. Every other byte is unchanged.
+    /// leaf-version byte and the Merkle path (at least one hash: depth 1 is
+    /// the shallowest valid P2MR spend). Every other byte is unchanged.
     fn migrated_witness_size(&self, parameter_set: ParameterSet) -> u64 {
         let item = |len: u64| compact_size_len(len) + len;
         let stack: u64 = self
@@ -667,7 +668,9 @@ impl SingleKeyLeafSpend<'_> {
             .sum();
         let public_key = parameter_set.public_key_size();
         let leaf = self.leaf.len() as u64 - (1 + 32) + push_opcode_len(public_key) + public_key;
-        let control_block = 1 + 32 * self.merkle_path_hashes as u64;
+        // BIP 360 0.12.0 makes a depth-zero P2MR tree anyone-can-spend, so a
+        // depth-zero leaf migrates to depth 1: one 32-byte sibling hash.
+        let control_block = 1 + 32 * self.merkle_path_hashes.max(1) as u64;
         let item_count = compact_size_len(self.stack.len() as u64 + 2);
         item_count + stack + item(leaf) + item(control_block)
     }

@@ -129,24 +129,24 @@ unmapped inputs: 0
 parse errors: 0
 baseline weight: 1879
 baseline vsize: 471
-migrated weight: 21342
-migrated vsize: 5338
+migrated weight: 21374
+migrated vsize: 5346
 baseline fee: 2355 sat
-migrated fee: 26690 sat
+migrated fee: 26730 sat
 partially mapped baseline weight: 0 (0.0% of baseline)
 by spend type (WU columns are Input weight; added = post-quantum - today)
   spend type                   inputs  % inputs  today WU  % today  post-quantum WU  added WU  % added
 mapped
-  P2WSH multisig 2-of-3             1     25.0%       416    34.2%            8,963     8,547    43.9%
-  P2TR key-path                     1     25.0%       230    18.9%            3,903     3,673    18.9%
-  P2WPKH                            1     25.0%       270    22.2%            3,903     3,633    18.7%
-  P2TR script-path single-key       1     25.0%       299    24.6%            3,909     3,610    18.5%
+  P2WSH multisig 2-of-3             1     25.0%       416    34.2%            8,963     8,547    43.8%
+  P2TR key-path                     1     25.0%       230    18.9%            3,903     3,673    18.8%
+  P2TR script-path single-key       1     25.0%       299    24.6%            3,941     3,642    18.7%
+  P2WPKH                            1     25.0%       270    22.2%            3,903     3,633    18.6%
 unmapped
   (none)
 by key exposure (mapped = inputs with a template; WU columns before "unmapped" are theirs)
   key exposure        mapped  today WU  post-quantum WU  added WU  % added  unmapped  unmapped WU
-  Exposed in output        2       529            7,812     7,283    37.4%         0            0
-  Hashed until spend       2       686           12,866    12,180    62.6%         0            0
+  Exposed in output        2       529            7,844     7,315    37.5%         0            0
+  Hashed until spend       2       686           12,866    12,180    62.5%         0            0
   No key                   0         0                0         0     0.0%         0            0
   Undetermined             0         0                0         0     0.0%         0            0
 ```

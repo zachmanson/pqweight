@@ -165,6 +165,22 @@ Every Unmapped P2TR script-path input in both samples is a multi-key leaf. The 1
 - **P2WSH contract is smaller** (0.4% against 2.0%). September's hashlock/CLTV service was one service's traffic, as its report warned.
 - **`multi_a` shows up.** The 109 `multi_a` inputs are in 6 of the 10 blocks, with 53 in block 951400 and 25 in 952800. It's in more blocks than any one burst, but still uneven.
 
+## BIP 360 0.12.0: depth-zero leaves spend at depth 1 (2026-12-04)
+
+Weight-table ticket 01 (`.scratch/weight-table/issues/01-p2mr-depth-one.md`). BIP 360 0.12.0 (2026-06-18) makes a depth-zero P2MR script tree anyone-can-spend, so the P2TR script-path template now migrates a depth-zero leaf to a 33-byte depth-1 control block instead of a 1-byte one (+32 WU per such input). See `2026-09-sample.md` and ADR 0002 for the rule. The tables above are from before this change and stay as they were.
+
+Same ten blocks, `pqweight aggregate --json --blocks` at `4f99825` (before) and with the fix (after). **4,374 of the 4,405** P2TR script-path single-key inputs are depth zero (data-envelope leaves are almost all one-leaf trees), so Added weight grows by exactly 4,374 × 32 = 139,968 WU at every parameter set. Nothing changes Baseline spend type or Unmapped reason. Fully mapped migrated weight grows by less, 139,264 = 4,352 × 32, because 22 of the depth-zero inputs are in partially mapped transactions, which have no migrated weight.
+
+| Parameter set | Added weight before | Added weight after | Fully mapped ratio before | Fully mapped ratio after | Exposed in output share before | Exposed in output share after |
+|---|---|---|---|---|---|---|
+| ML-DSA-44 | 260,499,549 | 260,639,517 | 8.09× (297,094,263 / 36,711,802) | 8.10× (297,233,527 / 36,711,802) | 15.38% | 15.43% |
+| Falcon-512 | 104,715,309 | 104,855,277 | 3.85× (141,381,600) | 3.85× (141,520,864) | 15.51% | 15.63% |
+| SLH-DSA-128s | 555,550,403 | 555,690,371 | 16.13× (592,008,079) | 16.13× (592,147,343) | 15.43% | 15.45% |
+
+The P2TR script-path single-key inputs now grow 5.25× at ML-DSA-44 (3,777,859 to 19,819,790 WU) instead of 5.21×. The two fully mapped blocks migrate to 34,034,799 WU (block 947200, 8.5× the limit) and 4,603,870 WU (block 950000, 1.2×), instead of 34,030,127 and 4,603,646. Migrating only Exposed in output inputs now takes the ten blocks to about 77.0 million WU (19.3 blocks' worth) instead of 76.9 million.
+
+**No conclusion in this report changes.** This sample has 22 times as many depth-zero leaves as September, and still the headline ratio moves by less than 0.1%: 32 WU is small next to the 3,700 or so each PQ signature and key add. The Second calculation, with the same rule, finds 0 mismatches on the sample.
+
 ## Assumptions
 
 Same as the September report's Assumptions section, plus the census script's own heuristics:

@@ -85,7 +85,7 @@ Today: witness `[stack items…, leaf, control block]`, no annex.
 - scriptSig: unchanged (empty).
 - Stack items: the one item of 64 or 65 bytes becomes `SIG`. Every other item is unchanged.
 - Leaf: the 32-byte push right before the one `OP_CHECKSIG` or `OP_CHECKSIGVERIFY` becomes a push of `PK`. Every other op and push is unchanged, including other 32-byte pushes.
-- Control block: `33 + 32k` bytes becomes `1 + 32k` bytes (the leaf-version byte plus the unchanged k-level Merkle path; the 32-byte internal key is dropped).
+- Control block: `33 + 32k` bytes becomes `1 + 32k` bytes for k ≥ 1 (the leaf-version byte plus the unchanged k-level Merkle path; the 32-byte internal key is dropped). At k = 0 it becomes 33 bytes: the leaf-version byte plus one 32-byte sibling hash. BIP 360 0.12.0 (2026-06-18) makes a depth-zero P2MR script tree anyone-can-spend, so depth 1 is the cheapest valid spend. That costs 32 WU per such input.
 - Witness: `[stack items', leaf', control block']`.
 
 ### P2WSH contract
@@ -114,7 +114,7 @@ Today: witness `[stack items…, script]`.
 Two figures from the tickets, re-derived from the rules above.
 
 - **P2WSH multisig 2-of-3, ML-DSA-44** (Fixture `p2wsh-multisig`, empty scriptSig, so 41 non-witness bytes): `script'` = 1 + 3 × (3 + 1,312) + 1 + 1 = 3,948 bytes, a 3-byte prefix. Witness = 1 (count) + 1 (empty dummy, length 0) + 2 × (3 + 2,420) + (3 + 3,948) = 8,799. Template weight = 4 × 41 + 8,799 = 8,963.
-- **P2TR script-path single-key, ML-DSA-44** (Fixture `p2tr-scriptpath`, leaf `20<key>ac`, control block 33 bytes): leaf' = 3 + 1,312 + 1 = 1,316. Witness = 1 + (3 + 2,420) + (3 + 1,316) + (1 + 1) = 3,745.
+- **P2TR script-path single-key, ML-DSA-44** (Fixture `p2tr-scriptpath`, leaf `20<key>ac`, control block 33 bytes, so k = 0): leaf' = 3 + 1,312 + 1 = 1,316. control block' = 1 + 32 = 33 (depth 1). Witness = 1 + (3 + 2,420) + (3 + 1,316) + (1 + 33) = 3,777.
 
 ## Move layouts
 

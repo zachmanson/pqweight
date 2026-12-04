@@ -224,24 +224,26 @@ fn p2tr_single_key_leaf_is_migrated_with_the_pq_key_in_the_leaf_and_no_internal_
     //   + signature: 3-byte length prefix + 2420 = 2423
     //   + leaf: OP_PUSHDATA2 3 + 1312 key + OP_CHECKSIG 1 = 1316, plus its
     //     3-byte length prefix = 1319
-    //   + control block: leaf-version byte only (no internal key, no Merkle
-    //     path) = 1, plus its 1-byte length prefix = 2
-    //   = 1 + 2423 + 1319 + 2 = 3745 WU.
+    //   + control block: the internal key is dropped and, since a depth-zero
+    //     P2MR tree is anyone-can-spend (BIP 360 0.12.0), the leaf spends at
+    //     depth 1: leaf-version byte + one 32-byte sibling = 33, plus its
+    //     1-byte length prefix = 34
+    //   = 1 + 2423 + 1319 + 34 = 3777 WU.
     // Non-witness part: empty scriptSig, 32 + 4 + 1 + 4 = 41 bytes = 164 WU.
-    // Input template weight: 164 + 3745 = 3909 WU.
+    // Input template weight: 164 + 3777 = 3941 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2trScriptPathSingleKey,
-            3909
+            3941
         )]
     );
 
     // Stripped size and marker are unchanged, so migrated weight
-    // = 465 (Oracle) - 135 + 3745 = 4075 WU, vsize ceil(4075 / 4) = 1019.
+    // = 465 (Oracle) - 135 + 3777 = 4107 WU, vsize ceil(4107 / 4) = 1027.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 4075);
-    assert_eq!(total.vsize, 1019);
+    assert_eq!(total.weight, 4107);
+    assert_eq!(total.vsize, 1027);
 }
 
 #[test]
@@ -249,16 +251,16 @@ fn p2tr_single_key_leaf_pushes_the_pq_key_with_the_shortest_push() {
     let tx = load_fixture("p2tr-scriptpath");
 
     // Same fixture as above: 164 WU non-witness, control block migrates to
-    // 1 byte + 1-byte prefix = 2, item count 1.
+    // depth 1, 33 bytes + 1-byte prefix = 34, item count 1.
     // SLH-DSA-128s: 32-byte key, so the leaf keeps its direct push and stays
     // 34 bytes (+1 prefix = 35). Signature 3 + 7856 = 7859.
-    //   1 + 7859 + 35 + 2 = 7897; 164 + 7897 = 8061 WU.
+    //   1 + 7859 + 35 + 34 = 7929; 164 + 7929 = 8093 WU.
     // Falcon-512: 897-byte key needs OP_PUSHDATA2: leaf 3 + 897 + 1 = 901
     // (+3 prefix = 904). Signature 3 + 666 = 669.
-    //   1 + 669 + 904 + 2 = 1576; 164 + 1576 = 1740 WU.
+    //   1 + 669 + 904 + 34 = 1608; 164 + 1608 = 1772 WU.
     let cases = [
-        (ParameterSet::SlhDsa128s, 8061),
-        (ParameterSet::Falcon512, 1740),
+        (ParameterSet::SlhDsa128s, 8093),
+        (ParameterSet::Falcon512, 1772),
     ];
     for (parameter_set, expected) in cases {
         let migration = migrate(&tx, parameter_set).expect("valid transaction");
@@ -286,19 +288,19 @@ fn p2tr_inscription_envelope_keeps_its_data_bytes_unchanged() {
     //   item count 1 + signature 2423
     //   + leaf: 83 - 33 (direct key push) + 1315 (OP_PUSHDATA2 key push) = 1365,
     //     plus its 3-byte prefix = 1368
-    //   + control block 1 + 1 = 2
-    //   = 3794; 164 non-witness + 3794 = 3958 WU.
+    //   + control block at depth 1: 33 + 1 = 34
+    //   = 3826; 164 non-witness + 3826 = 3990 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2trScriptPathSingleKey,
-            3958
+            3990
         )]
     );
-    // 562 (Oracle) - 184 + 3794 = 4172 WU, vsize ceil(4172 / 4) = 1043.
+    // 562 (Oracle) - 184 + 3826 = 4204 WU, vsize ceil(4204 / 4) = 1051.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 4172);
-    assert_eq!(total.vsize, 1043);
+    assert_eq!(total.weight, 4204);
+    assert_eq!(total.vsize, 1051);
 }
 
 #[test]
@@ -312,21 +314,21 @@ fn p2tr_dropped_tag_leaf_is_migrated_alongside_a_key_path_input() {
     // = 1 + 65 + 40 + 34 = 140 bytes.
     //   item count 1 + signature 2423
     //   + leaf: 39 - 33 + 1315 = 1321, plus its 3-byte prefix = 1324
-    //   + control block 2
-    //   = 3750; 164 + 3750 = 3914 WU.
+    //   + control block at depth 1: 33 + 1 = 34
+    //   = 3782; 164 + 3782 = 3946 WU.
     // Input 1 is a key-path spend (witness 1 + 65 = 66 bytes), migrated to
     // [PQ signature, PQ key]: 1 + 2423 + 1315 = 3739; 164 + 3739 = 3903 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![
-            Summary::Mapped(BaselineSpendType::P2trScriptPathSingleKey, 3914),
+            Summary::Mapped(BaselineSpendType::P2trScriptPathSingleKey, 3946),
             Summary::Mapped(BaselineSpendType::P2trKeyPath, 3903),
         ]
     );
-    // 872 (Oracle) - 140 - 66 + 3750 + 3739 = 8155 WU, vsize ceil(8155 / 4) = 2039.
+    // 872 (Oracle) - 140 - 66 + 3782 + 3739 = 8187 WU, vsize ceil(8187 / 4) = 2047.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 8155);
-    assert_eq!(total.vsize, 2039);
+    assert_eq!(total.weight, 8187);
+    assert_eq!(total.vsize, 2047);
 }
 
 /// A leaf `<32-byte key> OP_CHECKSIG` (34 bytes).
@@ -343,6 +345,30 @@ fn control_block(path_hashes: usize) -> Vec<u8> {
     let mut block = vec![0xc0];
     block.extend(vec![9u8; 32 * (1 + path_hashes)]);
     block
+}
+
+#[test]
+fn p2tr_depth_zero_leaf_migrates_to_a_depth_one_p2mr_control_block() {
+    // BIP 360 0.12.0 (2026-06-18) makes a depth-zero P2MR script tree
+    // anyone-can-spend, so the cheapest valid spend is depth 1: the
+    // leaf-version byte plus one 32-byte sibling hash.
+    let signature = [1u8; 64];
+    let leaf = single_key_leaf();
+    let control_block = control_block(0);
+    let tx = segwit_tx(&[], &[&signature, &leaf, &control_block]);
+
+    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+
+    // Signature 2423, leaf 1319, item count 1 (as the fixture at ML-DSA-44).
+    // Control block: 1 + 32 = 33 bytes (+1 prefix = 34), not 1.
+    // 1 + 2423 + 1319 + 34 = 3777; 164 + 3777 = 3941 WU.
+    assert_eq!(
+        summaries(&migration.inputs),
+        vec![Summary::Mapped(
+            BaselineSpendType::P2trScriptPathSingleKey,
+            3941
+        )]
+    );
 }
 
 #[test]
@@ -1735,6 +1761,10 @@ fn p2tr_single_key_leaf_inputs_state_that_outputs_commit_to_the_merkle_root_with
     assert!(mentions(
         assumptions,
         &["control block", "leaf-version byte"]
+    ));
+    assert!(mentions(
+        assumptions,
+        &["depth-zero", "anyone-can-spend", "BIP 360 0.12.0"]
     ));
     assert!(!mentions(assumptions, &["OP_CHECKMULTISIG"]));
 }
