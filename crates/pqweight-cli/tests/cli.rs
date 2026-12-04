@@ -1418,7 +1418,16 @@ fn table_markdown_lists_every_row_and_the_footnotes() {
         .filter(|line| line.starts_with("| 1-in") || line.starts_with("| 2-in"));
     // 27 rows in each of the three regime tables.
     assert_eq!(table_rows.count(), 3 * 27, "{text}");
-    for footnote in ["ajtowns", "sipa", "520", "6,000", "100 kB", "ab78e53"] {
+    for footnote in [
+        "ajtowns",
+        "sipa",
+        "520",
+        "6,000",
+        "100 kB",
+        "ab78e53",
+        "UXMSS",
+        "Falcon public keys",
+    ] {
         assert!(text.contains(footnote), "missing {footnote:?} in:\n{text}");
     }
 }
