@@ -67,6 +67,14 @@ _Avoid_: Vulnerable coin, at-risk UTXO
 The weight of the transactions that would move a set of unspent coins to PQ outputs, spending them with today's signatures before any soft fork disables them. Reported as a floor (perfect consolidation: only the spends' own weight) and a ceiling (one coin per transaction). Unlike Added weight, it is about coins that haven't been spent, not spends that happened.
 _Avoid_: Rescue cost, migration cost
 
+**Pricing regime**:
+A rule for how a migrated transaction's bytes count toward block limits and fees: today's segwit Weight, PQ signature bytes weighed at a fraction of a base byte, or PQ signatures moved to a separate area with its own capacity. Every regime other than today's is a hypothetical taken from public discussion, not a proposal.
+_Avoid_: Discount scheme, weighting model
+
+**Transaction shape**:
+A synthetic transaction described only by its counts, such as 1-in/2-out, with every input spent the same way. Used to compare Parameter sets and Pricing regimes on one typical payment, where a Coverage sample measures real traffic.
+_Avoid_: Template, tx type
+
 **Signature scheme**:
 A post-quantum signing algorithm family, such as ML-DSA, SLH-DSA or Falcon.
 _Avoid_: Algorithm, cipher
