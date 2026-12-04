@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: done
 Blocked by: 01, 02
 
 # Pricing regimes and `pqweight table`
@@ -18,3 +18,16 @@ Spec: `../spec.md` ("Spend layout", "Pricing regimes", "Table"). Glossary: Prici
 
 - Unit tests: one hand-worked row per regime, checked against arithmetic written out in the test. The P2TR key-path 1-in/1-out baseline equals the `p2tr-keypath` Fixture's 396 WU.
 - The Second calculation rebuilds every row from `migration-templates.md` only. A CI step compares it with `pqweight table --json`: 0 mismatches.
+
+## Comments
+
+Done 2026-12-04 (uncommitted at session end).
+
+- Baseline: the `p2tr-keypath` Fixture pays to a 22-byte P2WPKH output, so the 34-byte-output baseline is 444 WU, not 396. Decided: test asserts 444 = Oracle 396 + 4 × 12.
+- Regime (c): the whole signature item (signature plus its 3-byte length prefix) leaves the witness; pqdata bytes count the signature only. Decided this session, written in `migration-templates.md`.
+- SHRINCS: `SHRINCS/shrincs-bip` at `ab78e53e09736576adc53a76a0e6aa0efbc8b6b7` (2026-11-30). Stateful = 532 + 16k for k ≤ 8 (leaf index grows past k = 8); 548/612/5,777 reproduce from its formulas; 0xC2 leaf limit 6,000.
+- Library: `table()`, `TableRow::cost(PricingRegime)`, `RegimeCost`, `TABLE_FEE_RATE` (integer 10), `PQDATA_AREA_BYTES`. Reuses `MAX_BLOCK_WEIGHT`.
+- Ratio is weight ÷ baseline in hundredths, rounded half up (integer math, so the Python check reproduces it exactly). Under (c) it uses the non-pqdata weight.
+- Second calculation: `--table` mode, separate CI step. 27 rows, 0 mismatches; a mutated SHRINCS size was caught (3 mismatches).
+- Review: fixed a wrong sum in the doc's baseline line (4 × 104 → 4 × 94), a misplaced footnote marker, duplicated `RegimeCost` construction, a local copy of the block weight limit, escaped-string JSON (now raw strings like the rest), and added a `ratio()` unit test. Left alone: signer display names live in the library (SHRINCS rows have no CLI enum), extra JSON fields, footnote 6.
+- Open: `Signer` (PQ signer: a Parameter set or a SHRINCS row) is not in CONTEXT.md. Decide whether it earns a glossary term. FIPS 204/205 tables still unread directly (ticket 02).

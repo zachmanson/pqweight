@@ -16,7 +16,7 @@ Or run it without installing: `cargo run -p pqweight-cli -- <command> ...`
 
 ## Usage
 
-There are five commands. `weight`, `migrate` and `aggregate` take raw transactions as hex, either as an argument or on stdin (`aggregate --blocks` takes raw blocks instead); `split-blocks` takes raw blocks; `move-cost` reads a UTXO snapshot file.
+There are six commands. `weight`, `migrate` and `aggregate` take raw transactions as hex, either as an argument or on stdin (`aggregate --blocks` takes raw blocks instead); `split-blocks` takes raw blocks; `move-cost` reads a UTXO snapshot file; `table` takes no input.
 
 ```
 pqweight weight [--json] [<hex>]
@@ -25,6 +25,7 @@ pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]
 pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]
 pqweight move-cost [--json] <snapshot>
 pqweight split-blocks [<path>]
+pqweight table [--json]
 ```
 
 `<scheme>` is one of `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `falcon-512`, `slh-dsa-128s`, `slh-dsa-128f`. `<rate>` is in sat/vB and can be a decimal like `1.5`.
@@ -175,6 +176,15 @@ pqweight move-cost --json <snapshot> | jq '.total.above_dust'
 ```
 
 [docs/move-cost/935k-snapshot.md](docs/move-cost/935k-snapshot.md) runs it on the mainnet snapshot at height 935,000: moving every Exposed coin takes 3,444 to 6,507 full blocks, with the steps to download, verify and reproduce it.
+
+### Weight and fee per PQ signer and pricing regime
+
+`table` prints, as markdown, what one typical transaction (1-in/1-out, 1-in/2-out, 2-in/2-out) weighs and costs when every input spends a depth-1 P2MR leaf with each PQ signer: the six parameter sets plus SHRINCS (stateful k=1 and k=5, stateless, sizes from its draft BIP). Each row is priced under three **Pricing regimes**: (a) today's segwit weight, (b) PQ signature bytes at 4/6 WU (a hypothetical example, not a proposal) and (c) signatures in a separate 10 MB pqdata area outside the weight limit. Columns: weight, vsize, fee at 10 sat/vB, ratio to the same shape spent by P2TR key-path today, and max transactions per block. Footnotes state every assumption; `--json` gives the same numbers. The byte layouts are in [docs/migration-templates.md](docs/migration-templates.md), "Transaction shape".
+
+```
+pqweight table
+pqweight table --json | jq '.rows[0]'
+```
 
 ## What's covered
 

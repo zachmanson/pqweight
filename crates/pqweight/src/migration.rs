@@ -37,7 +37,7 @@ pub enum ParameterSet {
 
 impl ParameterSet {
     /// Signature size in bytes.
-    fn signature_size(self) -> u64 {
+    pub(crate) fn signature_size(self) -> u64 {
         match self {
             Self::MlDsa44 => 2420,
             Self::MlDsa65 => 3309,
@@ -49,7 +49,7 @@ impl ParameterSet {
     }
 
     /// Public key size in bytes.
-    fn public_key_size(self) -> u64 {
+    pub(crate) fn public_key_size(self) -> u64 {
         match self {
             Self::MlDsa44 => 1312,
             Self::MlDsa65 => 1952,
@@ -1140,7 +1140,7 @@ fn multisig_witness_size(threshold: MultisigThreshold, parameter_set: ParameterS
 /// Bytes of the opcode that pushes `len` bytes inside a script: a direct push up
 /// to 75, then `OP_PUSHDATA1`, `OP_PUSHDATA2` and `OP_PUSHDATA4` with their
 /// 1, 2 and 4-byte lengths.
-fn push_opcode_len(len: u64) -> u64 {
+pub(crate) fn push_opcode_len(len: u64) -> u64 {
     match len {
         0..=0x4b => 1,
         0x4c..=0xff => 2,

@@ -30,11 +30,16 @@ full scriptPubKey (not from the snapshot's compressed form pqweight reads), buil
 value, floor and ceiling against `pqweight move-cost --json`, all coins and at least 546
 sats. Fails if any Exposed coin kind has no coin in the Fixtures.
 
+- `--table`: rebuilds every Transaction shape row ("Transaction shape" in the same
+  doc) as real bytes, prices it under each Pricing regime and compares every field
+  with `pqweight table --json`. Also fails if a row is missing on either side.
+
 Exits non-zero on any mismatch.
 
 Usage:
     python scripts/second-calculation.py <pqweight binary> --fixtures <dir>
     python scripts/second-calculation.py <pqweight binary> <sample file>
+    python scripts/second-calculation.py <pqweight binary> --table
 """
 
 import hashlib
@@ -456,6 +461,107 @@ def check_move_cost(binary: str, snapshot: Path, oracle_path: Path, kinds_seen: 
     print(f"move cost ({name}): {sum(1 for _, cut in ours if cut == 'all')} rows compared")
 
 
+# --- Transaction shape (docs/migration-templates.md, "Transaction shape") -----------
+
+SHAPES = [(1, 1), (1, 2), (2, 2)]
+SCHEME_NAMES = {
+    "ml-dsa-44": "ML-DSA-44",
+    "ml-dsa-65": "ML-DSA-65",
+    "ml-dsa-87": "ML-DSA-87",
+    "falcon-512": "Falcon-512",
+    "slh-dsa-128s": "SLH-DSA-128s",
+    "slh-dsa-128f": "SLH-DSA-128f",
+}
+# Signer -> (SIG, KEY). The six parameter sets push their plain key; SHRINCS pushes
+# `flag || pk`, 1 + 48 (shrincs-bip at ab78e53).
+SIGNERS = {SCHEME_NAMES[scheme]: sizes for scheme, sizes in PARAMETER_SETS.items()} | {
+    "SHRINCS stateful k=1": (548, 49),
+    "SHRINCS stateful k=5": (612, 49),
+    "SHRINCS stateless": (5777, 49),
+}
+BLOCK_WEIGHT = 4_000_000
+PQDATA_AREA = 10_000_000
+FEE_RATE = 10
+
+
+def shape_transaction(inputs: int, outputs: int, witness: list[bytes]) -> dict:
+    """A shape with every input spending `witness`, and 34-byte scriptPubKey outputs."""
+    tx_input = {"outpoint": b"\x00" * 36, "script_sig": b"", "sequence": b"\xff" * 4, "witness": witness}
+    output = (1000).to_bytes(8, "little") + compact_size(34) + bytes([0x52, 0x20]) + b"\x55" * 32
+    return {
+        "version": b"\x02\x00\x00\x00",
+        "inputs": [tx_input] * inputs,
+        "outputs": [output] * outputs,
+        "locktime": b"\x00" * 4,
+    }
+
+
+def ceil_div(a: int, b: int) -> int:
+    return -(-a // b)
+
+
+def table_rows() -> dict:
+    """Every (inputs, outputs, signer) row, priced under each regime ("Pricing regimes")."""
+    rows = {}
+    for inputs, outputs in SHAPES:
+        baseline = measure(shape_transaction(inputs, outputs, [b"\x66" * 64]))["weight"]
+
+        def priced(weight: int, has_fee: bool, pqdata: int) -> dict:
+            vsize = ceil_div(weight, 4)
+            max_txs = BLOCK_WEIGHT // weight
+            if pqdata:
+                max_txs = min(max_txs, PQDATA_AREA // pqdata)
+            return {
+                "weight": weight,
+                "vsize": vsize,
+                "fee": FEE_RATE * vsize if has_fee else None,
+                "pqdata_bytes": pqdata,
+                "ratio": (100 * weight + baseline // 2) // baseline,
+                "max_txs_per_block": max_txs,
+            }
+
+        for signer, (sig_size, key_size) in SIGNERS.items():
+            sig = b"\x77" * sig_size
+            leaf = push(b"\x88" * key_size) + bytes([OP_CHECKSIG])
+            control_block = b"\xc0" + b"\x99" * 32
+            today = measure(shape_transaction(inputs, outputs, [sig, leaf, control_block]))["weight"]
+            signature_bytes = inputs * sig_size
+            one_to_six = today - signature_bytes + ceil_div(4 * signature_bytes, 6)
+            # (c): the whole signature item leaves the witness.
+            pqdata_weight = measure(shape_transaction(inputs, outputs, [leaf, control_block]))["weight"]
+            rows[(inputs, outputs, signer)] = {
+                "signature_size": sig_size,
+                "key_push_size": key_size,
+                "baseline_weight": baseline,
+                "today": priced(today, True, 0),
+                "one_to_six": priced(one_to_six, True, 0),
+                "pqdata_area": priced(pqdata_weight, False, signature_bytes),
+            }
+    return rows
+
+
+def check_table(binary: str) -> list[str]:
+    completed = subprocess.run([binary, "table", "--json"], capture_output=True, text=True, check=True)
+    result = json.loads(completed.stdout)
+    theirs = {}
+    for row in result["rows"]:
+        key = (row["shape"]["inputs"], row["shape"]["outputs"], row["signer"])
+        fields = {k: v for k, v in row.items() if k not in ("shape", "signer")}
+        for regime in ("today", "one_to_six", "pqdata_area"):
+            # The ratio is printed with two decimals; compare it in hundredths.
+            fields[regime] = {**fields[regime], "ratio": round(fields[regime]["ratio"] * 100)}
+        theirs[key] = fields
+    ours = table_rows()
+    mismatches = []
+    if result["fee_rate"] != FEE_RATE or result["pqdata_area_bytes"] != PQDATA_AREA:
+        mismatches.append(f"table: fee_rate {result['fee_rate']}, pqdata_area_bytes {result['pqdata_area_bytes']}")
+    for key in sorted(ours.keys() | theirs.keys(), key=str):
+        if ours.get(key) != theirs.get(key):
+            mismatches.append(f"table {key}: pqweight {theirs.get(key)}, second calculation {ours.get(key)}")
+    print(f"table rows compared: {len(ours)}")
+    return mismatches
+
+
 def run_pqweight(binary: str, scheme: str, hex_lines: list[str]) -> list[dict]:
     completed = subprocess.run(
         [binary, "migrate", "--scheme", scheme, "--json-lines"],
@@ -471,6 +577,12 @@ def run_pqweight(binary: str, scheme: str, hex_lines: list[str]) -> list[dict]:
 
 
 def main(argv: list[str]) -> int:
+    if len(argv) == 2 and argv[1] == "--table":
+        mismatches = check_table(str(Path(argv[0]).resolve()))
+        print(f"mismatches: {len(mismatches)}")
+        for mismatch in mismatches:
+            print(f"- {mismatch}")
+        return 1 if mismatches else 0
     if len(argv) == 3 and argv[1] == "--fixtures":
         binary, fixtures = str(Path(argv[0]).resolve()), True
         paths = sorted(Path(argv[2]).glob("*.hex"))

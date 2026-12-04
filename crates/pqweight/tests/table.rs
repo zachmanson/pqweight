@@ -1,0 +1,139 @@
+//! Behavior of `table()`: every Transaction shape × table signer, priced under
+//! each Pricing regime. Expected values are worked out by hand in each test
+//! from the byte layouts in `docs/migration-templates.md`, "Transaction shape".
+
+mod common;
+
+use pqweight::{PricingRegime, RegimeCost, TableRow, TransactionShape, table};
+
+fn row(inputs: u64, outputs: u64, signer: &str) -> TableRow {
+    let shape = TransactionShape { inputs, outputs };
+    table()
+        .into_iter()
+        .find(|row| row.shape == shape && row.signer.name == signer)
+        .unwrap_or_else(|| panic!("no row for {inputs}-in/{outputs}-out {signer}"))
+}
+
+#[test]
+fn the_p2tr_key_path_baseline_is_the_fixture_with_a_34_byte_output() {
+    // The p2tr-keypath Fixture is a 1-in/1-out key-path spend, 396 WU by the
+    // Oracle. Its one output pays to a 22-byte P2WPKH scriptPubKey; every
+    // Transaction shape output is 34 bytes, so 12 more non-witness bytes at
+    // 4 WU each: 396 + 48 = 444.
+    let oracle: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(common::fixtures_dir().join("p2tr-keypath.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(oracle["oracle"]["weight"], 396);
+
+    assert_eq!(row(1, 1, "ML-DSA-44").baseline_weight, 396 + 4 * 12);
+}
+
+#[test]
+fn today_counts_every_witness_byte_at_one_weight_unit() {
+    // ML-DSA-44, 1-in/1-out. Non-witness: version 4 + input count 1 + input
+    // (outpoint 36 + scriptSig length 1 + sequence 4) + output count 1 +
+    // output (8 + 1 + 34) + locktime 4 = 94 bytes, 376 WU. Marker and flag 2.
+    // Witness: item count 1, sig 3 + 2,420, leaf 3 + (3 + 1,312 + 1), control
+    // block 1 + 33 = 3,777 bytes (the doc's worked check).
+    // Weight 376 + 2 + 3,777 = 4,155; vsize 1,039 (4,155 / 4 rounded up);
+    // fee 10 sat/vB × 1,039 = 10,390; 4,000,000 / 4,155 = 962 per block.
+    let today = row(1, 1, "ML-DSA-44").cost(PricingRegime::Today);
+
+    assert_eq!(
+        today,
+        RegimeCost {
+            weight: 4_155,
+            vsize: 1_039,
+            fee: Some(10_390),
+            pqdata_bytes: 0,
+            max_txs_per_block: 962,
+        }
+    );
+}
+
+#[test]
+fn one_to_six_weighs_signature_bytes_at_four_sixths_rounded_up_once_per_transaction() {
+    // ML-DSA-44, 2-in/2-out. Non-witness: version 4 + input count 1 + 2 × 41 +
+    // output count 1 + 2 × 43 + locktime 4 = 178 bytes, 712 WU. Marker and
+    // flag 2. Witness 2 × 3,777 = 7,554. Today: 712 + 2 + 7,554 = 8,268.
+    // The 2 × 2,420 = 4,840 signature bytes weigh 4/6 WU each instead of 1:
+    // 4 × 4,840 / 6 = 3,226.67, rounded up once to 3,227 (per input it would
+    // be 2 × 1,614 = 3,228). Their length prefixes stay at 1 WU.
+    // Weight 8,268 - 4,840 + 3,227 = 6,655; vsize 1,664 (1,663.75 rounded
+    // up); fee 16,640; 4,000,000 / 6,655 = 601 per block.
+    let one_to_six = row(2, 2, "ML-DSA-44").cost(PricingRegime::OneToSix);
+
+    assert_eq!(
+        one_to_six,
+        RegimeCost {
+            weight: 6_655,
+            vsize: 1_664,
+            fee: Some(16_640),
+            pqdata_bytes: 0,
+            max_txs_per_block: 601,
+        }
+    );
+}
+
+#[test]
+fn pqdata_moves_signatures_out_of_the_weight_limit_and_caps_blocks_by_pqdata_bytes() {
+    // SLH-DSA-128f, 2-in/2-out. Non-witness 712 WU plus marker and flag 2, as
+    // in the 1:6 test. Each signature item (3 + 17,088) leaves the witness for
+    // the pqdata area: per input the witness is item count 1, leaf 1 + (1 +
+    // 32 + 1), control block 1 + 33 = 70 bytes.
+    // Weight 714 + 2 × 70 = 854; vsize 214 (213.5 rounded up). pqdata
+    // 2 × 17,088 = 34,176 bytes. Per block: 4,000,000 / 854 = 4,683 by weight,
+    // 10,000,000 / 34,176 = 292 by pqdata, so 292. No proposal prices pqdata,
+    // so there is no fee.
+    let pqdata = row(2, 2, "SLH-DSA-128f").cost(PricingRegime::PqdataArea);
+
+    assert_eq!(
+        pqdata,
+        RegimeCost {
+            weight: 854,
+            vsize: 214,
+            fee: None,
+            pqdata_bytes: 34_176,
+            max_txs_per_block: 292,
+        }
+    );
+}
+
+#[test]
+fn shrincs_rows_push_flag_and_key_and_use_the_draft_bip_sizes() {
+    // SHRINCS/shrincs-bip at ab78e53 (2026-11-30), SHRINCS.md: public key 48
+    // bytes, pushed with its 1-byte algorithm flag (leaf-version-0xC2), so 49.
+    // Stateful signature 1 + 16 + 1 + (2 + 512 + 16k) for the k-th signature
+    // of an unbalanced tree, k ≤ 8: 548 at k = 1, 612 at k = 5. Stateless 5,777.
+    let sizes: Vec<(u64, u64)> = [
+        "SHRINCS stateful k=1",
+        "SHRINCS stateful k=5",
+        "SHRINCS stateless",
+    ]
+    .into_iter()
+    .map(|name| {
+        let signer = row(1, 1, name).signer;
+        (signer.signature_size, signer.key_push_size)
+    })
+    .collect();
+    assert_eq!(sizes, [(548, 49), (612, 49), (5_777, 49)]);
+
+    // Stateful k=1, 1-in/2-out, today. Non-witness: 4 + 1 + 41 + 1 + 2 × 43
+    // + 4 = 137 bytes, 548 WU; marker and flag 2. Witness: item count 1, sig
+    // 3 + 548, leaf 1 + (1 + 49 + 1), control block 1 + 33 = 638.
+    // Weight 548 + 2 + 638 = 1,188; vsize 297; fee 2,970;
+    // 4,000,000 / 1,188 = 3,367 per block.
+    let today = row(1, 2, "SHRINCS stateful k=1").cost(PricingRegime::Today);
+
+    assert_eq!(
+        today,
+        RegimeCost {
+            weight: 1_188,
+            vsize: 297,
+            fee: Some(2_970),
+            pqdata_bytes: 0,
+            max_txs_per_block: 3_367,
+        }
+    );
+}

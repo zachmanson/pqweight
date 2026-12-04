@@ -7,6 +7,7 @@ mod migration;
 mod move_cost;
 mod parser;
 mod snapshot;
+mod table;
 
 pub use aggregate::{
     AggregateCounts, AggregateError, AggregateFeeTotals, AggregateResult, AggregateTotals,
@@ -23,6 +24,10 @@ pub use move_cost::{
 };
 pub use parser::ParseError;
 pub use snapshot::{Coin, CoinScript, Snapshot, SnapshotError, SnapshotHeader, read_snapshot};
+pub use table::{
+    PQDATA_AREA_BYTES, PricingRegime, RegimeCost, Signer, TABLE_FEE_RATE, TRANSACTION_SHAPES,
+    TableRow, TransactionShape, table,
+};
 
 /// The crate version, so the CLI can report which library it was built against.
 #[must_use]

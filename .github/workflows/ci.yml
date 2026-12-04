@@ -31,3 +31,6 @@ jobs:
           python-version: "3.12"
       - run: cargo build -p pqweight-cli
       - run: python scripts/second-calculation.py target/debug/pqweight --fixtures crates/pqweight/tests/fixtures
+      # Second calculation of `pqweight table` (weight-table ticket 03): rebuilds every
+      # Transaction shape row from docs/migration-templates.md and compares --json.
+      - run: python scripts/second-calculation.py target/debug/pqweight --table

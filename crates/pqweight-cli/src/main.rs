@@ -6,8 +6,9 @@ use pqweight::{
     AggregateResult, BaselineSpendType, BlockRow, BreakdownKind, BreakdownRow, ExposedType,
     ExposureRow, FeeRate, Hash256, InputResult, KeyExposure, MAX_BLOCK_WEIGHT,
     MOVE_COST_ASSUMPTIONS, Migration, MoveCost, MoveCostRow, MoveCostTotals, MultisigThreshold,
-    ParameterSet, RELAY_WEIGHT_LIMIT, SnapshotHeader, TransactionWeight, UnmappedReason, aggregate,
-    aggregate_blocks, fee, read_snapshot,
+    PQDATA_AREA_BYTES, ParameterSet, PricingRegime, RELAY_WEIGHT_LIMIT, SnapshotHeader,
+    TABLE_FEE_RATE, TableRow, TransactionWeight, UnmappedReason, aggregate, aggregate_blocks, fee,
+    read_snapshot, table,
 };
 
 fn main() -> ExitCode {
@@ -31,11 +32,12 @@ fn run(args: &[String]) -> Result<String, String> {
         Some("aggregate") => run_aggregate(&args[1..]),
         Some("move-cost") => run_move_cost(&args[1..]),
         Some("split-blocks") => run_split_blocks(&args[1..]),
+        Some("table") => run_table(&args[1..]),
         _ => Err(USAGE.to_string()),
     }
 }
 
-const USAGE: &str = "usage: pqweight weight [--json] [<hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [<hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]\n       pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]\n       pqweight move-cost [--json] <snapshot>\n       pqweight split-blocks [<path>]";
+const USAGE: &str = "usage: pqweight weight [--json] [<hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [<hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]\n       pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]\n       pqweight move-cost [--json] <snapshot>\n       pqweight split-blocks [<path>]\n       pqweight table [--json]";
 
 fn run_weight(args: &[String]) -> Result<String, String> {
     let json = args.iter().any(|arg| arg == "--json");
@@ -225,6 +227,124 @@ fn run_move_cost(args: &[String]) -> Result<String, String> {
         Ok(move_cost_human(&header, &cost))
     }
 }
+
+fn run_table(args: &[String]) -> Result<String, String> {
+    match args {
+        [] => Ok(table_markdown(&table())),
+        [flag] if flag == "--json" => Ok(table_json(&table())),
+        _ => Err(USAGE.to_string()),
+    }
+}
+
+/// The three Pricing regimes in table order, with their JSON key and heading.
+const REGIMES: [(PricingRegime, &str, &str); 3] = [
+    (PricingRegime::Today, "today", "(a) Today: segwit weight"),
+    (
+        PricingRegime::OneToSix,
+        "one_to_six",
+        "(b) 1:6: PQ signature bytes at 4/6 WU [4]",
+    ),
+    (
+        PricingRegime::PqdataArea,
+        "pqdata_area",
+        "(c) pqdata area: PQ signatures outside the 4 M WU limit [5]",
+    ),
+];
+
+/// `part / whole` to two decimal places, rounded half up, such as `9.36`.
+/// `whole` must not be zero.
+fn ratio(part: u64, whole: u64) -> String {
+    let hundredths = (part * 100 + whole / 2) / whole;
+    format!("{}.{:02}", hundredths / 100, hundredths % 100)
+}
+
+fn shape_label(row: &TableRow) -> String {
+    format!("{}-in/{}-out", row.shape.inputs, row.shape.outputs)
+}
+
+fn table_json(rows: &[TableRow]) -> String {
+    let rows: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let regimes: Vec<String> = REGIMES
+                .iter()
+                .map(|(regime, key, _)| {
+                    let cost = row.cost(*regime);
+                    let fee = cost.fee.map_or_else(|| "null".to_string(), |fee| fee.to_string());
+                    format!(
+                        r#""{key}":{{"weight":{},"vsize":{},"fee":{fee},"pqdata_bytes":{},"ratio":{},"max_txs_per_block":{}}}"#,
+                        cost.weight,
+                        cost.vsize,
+                        cost.pqdata_bytes,
+                        ratio(cost.weight, row.baseline_weight),
+                        cost.max_txs_per_block,
+                    )
+                })
+                .collect();
+            format!(
+                r#"{{"shape":{{"inputs":{},"outputs":{}}},"signer":"{}","signature_size":{},"key_push_size":{},"baseline_weight":{},{}}}"#,
+                row.shape.inputs,
+                row.shape.outputs,
+                row.signer.name,
+                row.signer.signature_size,
+                row.signer.key_push_size,
+                row.baseline_weight,
+                regimes.join(","),
+            )
+        })
+        .collect();
+    format!(
+        r#"{{"fee_rate":{TABLE_FEE_RATE},"pqdata_area_bytes":{PQDATA_AREA_BYTES},"rows":[{}]}}"#,
+        rows.join(",")
+    )
+}
+
+fn table_markdown(rows: &[TableRow]) -> String {
+    let mut out = String::from(
+        "# PQ weight and fee per transaction\n\nOne typical payment per transaction shape, every input spent with one PQ signer [1][2][3]. Ratio is weight over the same shape spent by P2TR key-path today. Fee at 10 sat/vB. Max txs per block counts blocks of nothing but that transaction [6].\n",
+    );
+    for (regime, _, heading) in REGIMES {
+        let pqdata = regime == PricingRegime::PqdataArea;
+        let _ = write!(out, "\n## {heading}\n\n");
+        if pqdata {
+            out.push_str("| Shape | Signer | Weight (WU) | vsize (vB) | pqdata (bytes) | Fee | Ratio | Max txs/block |\n|---|---|---:|---:|---:|---|---:|---:|\n");
+        } else {
+            out.push_str("| Shape | Signer | Weight (WU) | vsize (vB) | Fee (sat) | Ratio | Max txs/block |\n|---|---|---:|---:|---:|---:|---:|\n");
+        }
+        for row in rows {
+            let cost = row.cost(regime);
+            let fee = cost.fee.map_or("not defined".to_string(), grouped);
+            let pqdata_cell = if pqdata {
+                format!(" {} |", grouped(cost.pqdata_bytes))
+            } else {
+                String::new()
+            };
+            let _ = writeln!(
+                out,
+                "| {} | {} | {} | {} |{pqdata_cell} {fee} | {}x | {} |",
+                shape_label(row),
+                row.signer.name,
+                grouped(cost.weight),
+                grouped(cost.vsize),
+                ratio(cost.weight, row.baseline_weight),
+                grouped(cost.max_txs_per_block),
+            );
+        }
+    }
+    out.push_str(TABLE_FOOTNOTES);
+    out
+}
+
+const TABLE_FOOTNOTES: &str = "
+## Notes
+
+1. Every input spends a depth-1 P2MR leaf: witness `[sig, <push key> OP_CHECKSIG, control block]`, control block 33 bytes (control byte plus one 32-byte sibling). BIP 360 0.12.0 made depth-zero script trees anyone-can-spend, so depth 1 is the cheapest valid spend. Every output is a 34-byte scriptPubKey. The P2TR key-path baseline spends a 64-byte Schnorr signature: 444 WU at 1-in/1-out.
+2. Every PQ signature here exceeds tapscript's 520-byte stack element limit. Every row assumes a leaf version whose limits admit its sizes. SLH-DSA-128f (17,088 bytes) also exceeds the 6,000-byte limit of the SHRINCS leaf version 0xC2, so it fits no PQ leaf spec that exists.
+3. Sizes: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2, Falcon-512 at its padded 666-byte signature. SHRINCS from the draft BIP `SHRINCS/shrincs-bip` at commit ab78e53 (2026-11-30): public key 48 bytes pushed as `flag || pk` (49) in a 0xC2 leaf, stateful signature 548 at k=1 and 612 at k=5, stateless 5,777. The other signers push the plain key: no BIP defines a flag byte for them.
+4. (b) is ajtowns' hypothetical 1:6 example, not a proposal. Signature bytes weigh 4/6 WU, their length prefixes and the keys 1 WU, rounded up once per transaction. The 32 WU per-input witness-style commitment of that example is left out, per sipa's -8 vB offset.
+5. (c) moves each signature, with its length prefix, out of the witness; keys stay in the witness. The 10,000,000-byte pqdata area per block is ajtowns' sizing, not a proposal. Max txs per block = min(4,000,000 / weight, 10,000,000 / pqdata bytes). The fee is not defined: no proposal prices pqdata. ajtowns also suggests a 100 kB per-transaction pqdata cap; every row here is under it.
+6. Max txs per block is rounded down and assumes a block of nothing but that row's transaction.
+";
 
 fn to_hex(bytes: &[u8]) -> String {
     bytes.iter().fold(String::new(), |mut hex, byte| {
@@ -1214,7 +1334,17 @@ fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{grouped, limit_multiple, limit_multiple_label, times};
+    use super::{grouped, limit_multiple, limit_multiple_label, ratio, times};
+
+    #[test]
+    fn ratio_gives_hundredths_rounded_half_up() {
+        // 4,155 / 444 = 9.358..., so 9.36.
+        assert_eq!(ratio(4_155, 444), "9.36");
+        // 1,732 / 444 = 3.900..., the zero kept.
+        assert_eq!(ratio(1_732, 444), "3.90");
+        // 1,005 / 1,000 = 1.005 exactly: half rounds up.
+        assert_eq!(ratio(1_005, 1_000), "1.01");
+    }
 
     #[test]
     fn grouped_puts_a_comma_every_three_digits() {

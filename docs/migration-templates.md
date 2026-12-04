@@ -121,6 +121,55 @@ Two figures from the tickets, re-derived from the rules above.
 - **P2WSH multisig 2-of-3, ML-DSA-44** (Fixture `p2wsh-multisig`, empty scriptSig, so 41 non-witness bytes): `script'` = 1 + 3 × (3 + 1,312) + 1 + 1 = 3,948 bytes, a 3-byte prefix. Witness = 1 (count) + 1 (empty dummy, length 0) + 2 × (3 + 2,420) + (3 + 3,948) = 8,799. Template weight = 4 × 41 + 8,799 = 8,963.
 - **P2TR script-path single-key, ML-DSA-44** (Fixture `p2tr-scriptpath`, leaf `20<key>ac`, control block 33 bytes, so k = 0): leaf' = 3 + 1,312 + 1 = 1,316. control block' = 1 + 32 = 33 (depth 1). Witness = 1 + (3 + 2,420) + (3 + 1,316) + (1 + 33) = 3,777.
 
+## Transaction shape
+
+The synthetic transactions `pqweight table` prices (ticket 03 of the weight-table spec). A **Transaction shape** is only its counts: 1-in/1-out, 1-in/2-out and 2-in/2-out, with every input spent the same way. Unlike the templates above, nothing is read from a real transaction.
+
+### Signers
+
+The six parameter sets of "Sizes", plus three SHRINCS rows. SHRINCS sizes come from the draft BIP `SHRINCS/shrincs-bip` at commit `ab78e53e09736576adc53a76a0e6aa0efbc8b6b7` (2026-11-30), `SHRINCS.md` and `leaf-version-0xC2.mediawiki`:
+
+| Signer | `SIG` | `KEY` (bytes the leaf pushes) |
+|---|---|---|
+| SHRINCS stateful k=1 | 548 | 49 |
+| SHRINCS stateful k=5 | 612 | 49 |
+| SHRINCS stateless | 5,777 | 49 |
+
+A stateful signature is leaf height 1 + randomizer 16 + leaf index 1 (for k ≤ 8) + an FXMSS signature of `2 + 512 + 16k`, so 532 + 16k. The 48-byte public key is pushed as `flag || pk` (49), the algorithm flag that leaf version `0xC2` reads. For the six parameter sets `KEY` is the plain public key, `PK`: no BIP defines a flag byte for them.
+
+### Byte layout
+
+All sizes in bytes. Compact sizes and pushes follow "Encoding rules".
+
+- **Overhead**: version 4, input count 1, output count 1, locktime 4 (non-witness); segwit marker and flag 2 (witness).
+- **Output**: value 8, script length 1, 34-byte scriptPubKey (P2MR `OP_2 <32>`, the same size as P2TR). 43, non-witness.
+- **Input**, non-witness: outpoint 36, scriptSig length 1 (empty scriptSig), sequence 4. 41.
+- **PQ input witness**, a depth-1 P2MR leaf spend: `[SIG, leaf, control block]`, where leaf = push(`KEY`) + `OP_CHECKSIG` and the control block is 33 (control byte plus one 32-byte sibling hash; see "P2TR script-path single-key" for why not depth 0). Witness = 1 (item count) + compact(`SIG`) + `SIG` + compact(leaf) + leaf + 1 + 33.
+- **Baseline**: the same shape with every input a P2TR key-path spend today, witness `[<64>]` = 1 + 1 + 64 = 66. At 1-in/1-out that is 4 × (10 + 41 + 43) + 2 + 66 = 376 + 2 + 66 = 444 WU: the `p2tr-keypath` Fixture's Oracle 396 WU plus 4 × 12 for a 34-byte output instead of its 22-byte one.
+
+Non-witness weight N = 4 × (10 + 41 × inputs + 43 × outputs). Witness W = 2 + inputs × PQ input witness. `S` = inputs × `SIG`, the signature bytes. `P` = inputs × (compact(`SIG`) + `SIG`), the signature items.
+
+### Pricing regimes
+
+Every regime other than (a) is a hypothetical from public discussion, not a proposal.
+
+| Regime | Weight | Fee at 10 sat/vB | pqdata bytes | Max txs per block |
+|---|---|---|---|---|
+| (a) Today | N + W | 10 × vsize | 0 | ⌊4,000,000 / weight⌋ |
+| (b) 1:6 | N + W − S + ⌈4S / 6⌉ | 10 × vsize | 0 | ⌊4,000,000 / weight⌋ |
+| (c) pqdata area | N + W − P | not defined | S | min(⌊4,000,000 / weight⌋, ⌊10,000,000 / S⌋) |
+
+- vsize = ⌈weight / 4⌉ in every regime.
+- **(b)** is ajtowns' 1:6 example: each signature byte weighs 4/6 WU instead of 1. The signature's length prefix and the key stay at 1 WU. Rounded up once per transaction, not per input. The 32 WU per-input witness-style commitment of the example is left out (sipa's −8 vB offset).
+- **(c)** moves each signature item, its length prefix included, out of the witness into a separate pqdata area that does not count toward 4,000,000 WU. The witness keeps `[leaf, control block]`, so its item count stays 1 byte. pqdata bytes are the signatures alone. 10,000,000 bytes per block is ajtowns' sizing. No proposal prices pqdata, so there is no fee. ajtowns' 100 kB per-transaction pqdata cap is never reached (at most 2 × 17,088 = 34,176).
+- **Ratio** = weight ÷ the baseline's weight (today), as hundredths rounded half up: ⌊(100 × weight + ⌊baseline / 2⌋) / baseline⌋.
+
+Every PQ signature exceeds tapscript's 520-byte stack element limit, so every row assumes a leaf version whose limits admit its sizes. SLH-DSA-128f (17,088) also exceeds the 6,000-byte limit of leaf version `0xC2`.
+
+### Worked check
+
+ML-DSA-44, 1-in/1-out: N = 4 × (10 + 41 + 43) = 376. Leaf = 3 + 1,312 + 1 = 1,316. PQ input witness = 1 + 3 + 2,420 + 3 + 1,316 + 1 + 33 = 3,777, W = 3,779. (a) 4,155 WU, vsize 1,039, fee 10,390, ratio 9.36, 962 per block. (b) 4,155 − 2,420 + ⌈9,680 / 6⌉ = 1,735 + 1,614 = 3,349. (c) 4,155 − 2,423 = 1,732 WU, pqdata 2,420, min(2,309, 4,132) = 2,309 per block.
+
 ## Move layouts
 
 The transactions **Move cost** counts (ticket 22): an unspent **Exposed coin** spent with today's signature, before any soft fork disables it, into a PQ output. Unlike the templates above, nothing here is post-quantum except the output; these are stated assumptions in the same sense as ADR 0002.

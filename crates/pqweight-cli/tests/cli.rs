@@ -1359,3 +1359,52 @@ fn every_parameter_set_name_is_accepted_and_echoed_back() {
         assert_eq!(json["scheme"], scheme);
     }
 }
+
+#[test]
+fn table_json_has_every_shape_and_signer_under_all_three_regimes() {
+    let output = run(&["table", "--json"], None);
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    let rows = json["rows"].as_array().unwrap();
+    // 3 shapes × 9 signers (6 parameter sets, 3 SHRINCS).
+    assert_eq!(rows.len(), 27);
+    let first = &rows[0];
+    assert_eq!(
+        first["shape"],
+        serde_json::json!({"inputs": 1, "outputs": 1})
+    );
+    assert_eq!(first["signer"], "ML-DSA-44");
+    assert_eq!(first["baseline_weight"], 444);
+    // The library test works this row out by hand: 4,155 WU today.
+    assert_eq!(first["today"]["weight"], 4155);
+    assert_eq!(first["today"]["ratio"], 9.36);
+    assert!(first["one_to_six"]["fee"].is_u64());
+    assert!(first["pqdata_area"]["fee"].is_null());
+    assert!(first["pqdata_area"]["pqdata_bytes"].is_u64());
+    assert_eq!(json["fee_rate"], 10);
+}
+
+#[test]
+fn table_markdown_lists_every_row_and_the_footnotes() {
+    let output = run(&["table"], None);
+
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let text = stdout(&output);
+    let table_rows = text
+        .lines()
+        .filter(|line| line.starts_with("| 1-in") || line.starts_with("| 2-in"));
+    // 27 rows in each of the three regime tables.
+    assert_eq!(table_rows.count(), 3 * 27, "{text}");
+    for footnote in ["ajtowns", "sipa", "520", "6,000", "100 kB", "ab78e53"] {
+        assert!(text.contains(footnote), "missing {footnote:?} in:\n{text}");
+    }
+}
