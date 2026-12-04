@@ -1,4 +1,4 @@
-Status: done (2026-12-04, uncommitted)
+Status: done (2026-12-04, 7d6618f)
 
 # P2TR script-path template: depth-zero leaves become depth-1 P2MR
 
@@ -24,7 +24,7 @@ BIP 360 0.12.0 (2026-06-18) made depth-zero P2MR script trees anyone-can-spend (
 
 ## Comments
 
-Done 2026-12-04, not committed yet. Commit this ticket and the rest of `.scratch/weight-table/` with it: both coverage reports link here.
+Done 2026-12-04 in 7d6618f (spec and tickets in bb14c50).
 
 - Depth-zero inputs: September 195 of 209, Apr-Jun 4,374 of 4,405. Added weight +6,240 and +139,968 WU at every parameter set. Ratios move in the 4th digit (Apr-Jun ML-DSA-44 8.09× → 8.10×).
 - Before/after was run with a worktree build of `4f99825`. Raw blocks re-fetched with `fetch-blocks.py`, not kept.
