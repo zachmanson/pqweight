@@ -290,6 +290,11 @@ fn migrate_command_rejects_an_unknown_scheme() {
 
     assert!(!output.status.success());
     assert!(stderr(&output).contains("rsa-2048"), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("slh-dsa-128f"),
+        "{}",
+        stderr(&output)
+    );
 }
 
 #[test]
@@ -1333,4 +1338,24 @@ fn split_blocks_stops_at_a_block_that_fails_verification() {
     let err = stderr(&output);
     assert!(err.contains("line 2"), "{err}");
     assert!(err.contains("merkle root mismatch"), "{err}");
+}
+
+#[test]
+fn every_parameter_set_name_is_accepted_and_echoed_back() {
+    let fx = p2wpkh_fixture();
+    let stdin = format!("{}\n", fx.hex);
+
+    for scheme in [
+        "ml-dsa-44",
+        "ml-dsa-65",
+        "ml-dsa-87",
+        "falcon-512",
+        "slh-dsa-128s",
+        "slh-dsa-128f",
+    ] {
+        let output = run(&["aggregate", "--scheme", scheme, "--json"], Some(&stdin));
+        assert!(output.status.success(), "{scheme}: {}", stderr(&output));
+        let json: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("valid JSON");
+        assert_eq!(json["scheme"], scheme);
+    }
 }

@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: done
 
 # Parameter sets ML-DSA-65, ML-DSA-87, SLH-DSA-128f
 
@@ -16,3 +16,12 @@ Spec: `../spec.md` ("Sources and parameter sets").
 - Unit tests per new set on at least one template's witness size.
 - The Second calculation covers all six sets. 0 mismatches on the Fixtures (CI) and the September sample.
 - `migration-templates.md` and the README list the new sets.
+
+## Comments
+
+Done 2026-12-04.
+
+- Sizes: the FIPS 204/205 PDFs on nvlpubs.nist.gov returned HTTP 503 during the session, so the numbers were checked against PQClean `api.h` (`ml-dsa-65`, `ml-dsa-87`, `sphincs-sha2-128f-simple`, `sphincs-shake-128f-simple`, `falcon-512` 752, `falcon-padded-512` 666), not the FIPS tables themselves. The code comment cites the FIPS tables and says it was cross-checked against PQClean. **Open:** read FIPS 204 Table 2 and FIPS 205 Table 2 directly once NIST is reachable, before anything cites them.
+- Second calculation: 0 mismatches at all six sets on the Fixtures and on the September sample (14,692 txs, 25,154 mapped inputs per set). Recorded in `docs/coverage/2026-09-sample.md`, "Three more parameter sets". The Apr-Jun sample was not re-run (the ticket doesn't ask for it).
+- `move-cost` takes no parameter set, so it's unchanged.
+- Review: the CLI's name lookup kept an exhaustive `match` in `scheme_name` (compile-time check) and `parse_scheme` searches a `PARAMETER_SETS` list through it. The unknown-scheme error now lists all six names (test). Glossary fixes: "variants" → "parameter sets" in migration-templates.md, README says "post-quantum signatures". CI comment says six sets. Left alone: sizes appear both in the rustdoc and the match arms (the ticket asks for the citation), and `signature_size`/`public_key_size` are two matches on the same enum (pre-existing).

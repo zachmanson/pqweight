@@ -803,22 +803,38 @@ fn unmapped_reason_name(reason: UnmappedReason) -> &'static str {
     }
 }
 
+/// Every parameter set `--scheme` accepts, in the order the error lists them.
+/// Names come from `scheme_name` only, so parsing and printing can't disagree.
+const PARAMETER_SETS: [ParameterSet; 6] = [
+    ParameterSet::MlDsa44,
+    ParameterSet::MlDsa65,
+    ParameterSet::MlDsa87,
+    ParameterSet::Falcon512,
+    ParameterSet::SlhDsa128s,
+    ParameterSet::SlhDsa128f,
+];
+
 fn parse_scheme(scheme: &str) -> Result<ParameterSet, String> {
-    match scheme {
-        "ml-dsa-44" => Ok(ParameterSet::MlDsa44),
-        "falcon-512" => Ok(ParameterSet::Falcon512),
-        "slh-dsa-128s" => Ok(ParameterSet::SlhDsa128s),
-        other => Err(format!(
-            "unknown --scheme {other:?}; expected one of ml-dsa-44, falcon-512, slh-dsa-128s"
-        )),
+    for parameter_set in PARAMETER_SETS {
+        if scheme_name(parameter_set) == scheme {
+            return Ok(parameter_set);
+        }
     }
+    let names: Vec<&str> = PARAMETER_SETS.into_iter().map(scheme_name).collect();
+    Err(format!(
+        "unknown --scheme {scheme:?}; expected one of {}",
+        names.join(", ")
+    ))
 }
 
 fn scheme_name(parameter_set: ParameterSet) -> &'static str {
     match parameter_set {
         ParameterSet::MlDsa44 => "ml-dsa-44",
+        ParameterSet::MlDsa65 => "ml-dsa-65",
+        ParameterSet::MlDsa87 => "ml-dsa-87",
         ParameterSet::Falcon512 => "falcon-512",
         ParameterSet::SlhDsa128s => "slh-dsa-128s",
+        ParameterSet::SlhDsa128f => "slh-dsa-128f",
     }
 }
 

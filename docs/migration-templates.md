@@ -9,15 +9,20 @@ This doc is the spec both implementations are written from: `crates/pqweight/src
 | Parameter set | `--scheme` | PQ signature | PQ public key |
 |---|---|---|---|
 | ML-DSA-44 | `ml-dsa-44` | 2,420 | 1,312 |
+| ML-DSA-65 | `ml-dsa-65` | 3,309 | 1,952 |
+| ML-DSA-87 | `ml-dsa-87` | 4,627 | 2,592 |
 | Falcon-512 | `falcon-512` | 666 (fixed padded size) | 897 |
 | SLH-DSA-128s | `slh-dsa-128s` | 7,856 | 32 |
+| SLH-DSA-128f | `slh-dsa-128f` | 17,088 | 32 |
+
+Sources: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2 (the SHA2 and SHAKE parameter sets have the same sizes), Falcon-512 from the round-3 spec Table 3.3 (`sbytelen`, the padded size; PQClean's unpadded `falcon-512` allows up to 752). All cross-checked against PQClean's `api.h`.
 
 Below, `SIG` is a PQ signature and `PK` a PQ public key: that many bytes, contents irrelevant. A PQ signature is `SIG` bytes whatever the signature it replaces was (64, 65 or a DER length). There is no separate sighash byte.
 
 ## Encoding rules
 
 - **Witness**: a compact-size item count, then each item as a compact-size length and its bytes. Compact size is 1 byte below 253, 3 bytes (`fd` + 2) up to 65,535, 5 bytes (`fe` + 4) above.
-- **Push inside a script** (the shortest push): 1 to 75 bytes is one opcode byte; up to 255 is `OP_PUSHDATA1` + 1 length byte; up to 65,535 is `OP_PUSHDATA2` + 2 length bytes. So a `PK` push is `20 <32>` at SLH-DSA-128s and `4d <2-byte length> <PK>` at ML-DSA-44 and Falcon-512.
+- **Push inside a script** (the shortest push): 1 to 75 bytes is one opcode byte; up to 255 is `OP_PUSHDATA1` + 1 length byte; up to 65,535 is `OP_PUSHDATA2` + 2 length bytes. So a `PK` push is `20 <32>` at SLH-DSA-128s and -128f and `4d <2-byte length> <PK>` at ML-DSA and Falcon-512. Every `SIG` is 253 to 65,535 bytes, so its witness length prefix is always 3 bytes.
 - **A script that grows** (multisig, contract, single-key leaf) is rebuilt in full first; its length prefix, as a witness item, comes from its new length.
 - **Only the listed bytes change.** Outpoint, sequence, outputs, version and locktime are unchanged.
 

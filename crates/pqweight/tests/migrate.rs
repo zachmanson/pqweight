@@ -258,9 +258,21 @@ fn p2tr_single_key_leaf_pushes_the_pq_key_with_the_shortest_push() {
     // Falcon-512: 897-byte key needs OP_PUSHDATA2: leaf 3 + 897 + 1 = 901
     // (+3 prefix = 904). Signature 3 + 666 = 669.
     //   1 + 669 + 904 + 34 = 1608; 164 + 1608 = 1772 WU.
+    // ML-DSA-65: 1,952-byte key, OP_PUSHDATA2: leaf 3 + 1952 + 1 = 1956
+    // (+3 prefix = 1959). Signature 3 + 3309 = 3312.
+    //   1 + 3312 + 1959 + 34 = 5306; 164 + 5306 = 5470 WU.
+    // ML-DSA-87: 2,592-byte key: leaf 3 + 2592 + 1 = 2596 (+3 = 2599).
+    // Signature 3 + 4627 = 4630.
+    //   1 + 4630 + 2599 + 34 = 7264; 164 + 7264 = 7428 WU.
+    // SLH-DSA-128f: 32-byte key, leaf 34 (+1 = 35). Signature 17,088 bytes
+    // still fits a 3-byte CompactSize prefix: 3 + 17088 = 17091.
+    //   1 + 17091 + 35 + 34 = 17161; 164 + 17161 = 17325 WU.
     let cases = [
         (ParameterSet::SlhDsa128s, 8093),
         (ParameterSet::Falcon512, 1772),
+        (ParameterSet::MlDsa65, 5470),
+        (ParameterSet::MlDsa87, 7428),
+        (ParameterSet::SlhDsa128f, 17325),
     ];
     for (parameter_set, expected) in cases {
         let migration = migrate(&tx, parameter_set).expect("valid transaction");

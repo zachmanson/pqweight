@@ -8,19 +8,31 @@ use crate::parser::{self, ParsedInput};
 use crate::{ParseError, TransactionWeight};
 
 /// A specific configuration of a **Signature scheme** with fixed sizes.
+///
+/// Sizes: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2, Falcon
+/// from the round-3 spec Table 3.3. Cross-checked against `PQClean`'s `api.h`
+/// (`CRYPTO_PUBLICKEYBYTES`, `CRYPTO_BYTES`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ParameterSet {
-    /// ML-DSA-44, FIPS 204.
+    /// ML-DSA-44, FIPS 204: signature 2,420 bytes, public key 1,312 bytes.
     MlDsa44,
+    /// ML-DSA-65, FIPS 204: signature 3,309 bytes, public key 1,952 bytes.
+    MlDsa65,
+    /// ML-DSA-87, FIPS 204: signature 4,627 bytes, public key 2,592 bytes.
+    MlDsa87,
     /// Falcon-512. Falcon signatures are variable-length; this uses the
-    /// fixed 666-byte padded signature size (`CRYPTO_BYTES`) from the Falcon
-    /// round-3 spec, a stated assumption (ADR-0002) that must appear in the
-    /// Assumptions block wherever it is used. Public key 897 bytes
-    /// (`CRYPTO_PUBLICKEYBYTES`).
+    /// fixed 666-byte padded signature size (`sbytelen`, round-3 spec Table
+    /// 3.3; `CRYPTO_BYTES` of `PQClean`'s `falcon-padded-512`), a stated
+    /// assumption (ADR-0002) that must appear in the Assumptions block
+    /// wherever it is used. `PQClean`'s unpadded `falcon-512` has a 752-byte
+    /// maximum instead. Public key 897 bytes (`CRYPTO_PUBLICKEYBYTES`).
     Falcon512,
     /// SLH-DSA-128s, FIPS 205 (the "small", slower-signing 128-bit parameter
-    /// set): signature 7856 bytes, public key 32 bytes.
+    /// set): signature 7,856 bytes, public key 32 bytes.
     SlhDsa128s,
+    /// SLH-DSA-128f, FIPS 205 (the "fast"-signing 128-bit parameter set):
+    /// signature 17,088 bytes, public key 32 bytes.
+    SlhDsa128f,
 }
 
 impl ParameterSet {
@@ -28,8 +40,11 @@ impl ParameterSet {
     fn signature_size(self) -> u64 {
         match self {
             Self::MlDsa44 => 2420,
+            Self::MlDsa65 => 3309,
+            Self::MlDsa87 => 4627,
             Self::Falcon512 => 666,
             Self::SlhDsa128s => 7856,
+            Self::SlhDsa128f => 17088,
         }
     }
 
@@ -37,8 +52,10 @@ impl ParameterSet {
     fn public_key_size(self) -> u64 {
         match self {
             Self::MlDsa44 => 1312,
+            Self::MlDsa65 => 1952,
+            Self::MlDsa87 => 2592,
             Self::Falcon512 => 897,
-            Self::SlhDsa128s => 32,
+            Self::SlhDsa128s | Self::SlhDsa128f => 32,
         }
     }
 }

@@ -46,8 +46,11 @@ from pathlib import Path
 # Parameter set -> (PQ signature bytes, PQ public key bytes). docs/migration-templates.md, "Sizes".
 PARAMETER_SETS = {
     "ml-dsa-44": (2420, 1312),
+    "ml-dsa-65": (3309, 1952),
+    "ml-dsa-87": (4627, 2592),
     "falcon-512": (666, 897),
     "slh-dsa-128s": (7856, 32),
+    "slh-dsa-128f": (17088, 32),
 }
 
 OP_0, OP_PUSHDATA1, OP_PUSHDATA2, OP_PUSHDATA4 = 0x00, 0x4C, 0x4D, 0x4E

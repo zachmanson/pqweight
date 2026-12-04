@@ -1,6 +1,6 @@
 # pqweight
 
-Computes Bitcoin transaction weight from raw transactions, checked against Bitcoin Core, and models how block space and fees would change if signatures moved to post-quantum schemes (ML-DSA-44, Falcon-512, SLH-DSA-128s).
+Computes Bitcoin transaction weight from raw transactions, checked against Bitcoin Core, and models how block space and fees would change if signatures moved to post-quantum signatures (ML-DSA-44, ML-DSA-65, ML-DSA-87, Falcon-512, SLH-DSA-128s, SLH-DSA-128f).
 
 Bitcoin has no post-quantum opcode today, so every migrated number comes from a **Migration template**: a stated guess at what the PQ version of a spend would put in its witness. Each result prints the assumptions it rests on. Spends no template covers are reported as **Unmapped** instead of being guessed at. See [CONTEXT.md](CONTEXT.md) for the vocabulary and [docs/adr/](docs/adr/) for the design decisions.
 
@@ -27,7 +27,7 @@ pqweight move-cost [--json] <snapshot>
 pqweight split-blocks [<path>]
 ```
 
-`<scheme>` is one of `ml-dsa-44`, `falcon-512`, `slh-dsa-128s`. `<rate>` is in sat/vB and can be a decimal like `1.5`.
+`<scheme>` is one of `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `falcon-512`, `slh-dsa-128s`, `slh-dsa-128f`. `<rate>` is in sat/vB and can be a decimal like `1.5`.
 
 ### Weight of a transaction
 
@@ -217,7 +217,7 @@ cargo build -p pqweight-cli
 python scripts/second-calculation.py target/debug/pqweight --fixtures crates/pqweight/tests/fixtures
 ```
 
-It rebuilds every mapped input's migrated bytes from [docs/migration-templates.md](docs/migration-templates.md) alone (not from the Rust) and checks pqweight's migrated weights on every Fixture at all three parameter sets. Agreement means the code matches the stated templates, not that the templates are right. Stdlib-only Python 3.
+It rebuilds every mapped input's migrated bytes from [docs/migration-templates.md](docs/migration-templates.md) alone (not from the Rust) and checks pqweight's migrated weights on every Fixture at all six parameter sets. Agreement means the code matches the stated templates, not that the templates are right. Stdlib-only Python 3.
 
 Weight tests run against **fixtures** in `crates/pqweight/tests/fixtures/`: signed transactions (mostly built on a throwaway regtest node, a few taken from mainnet) with the `weight` and `vsize` Bitcoin Core reported for them. Fixtures are committed, so CI never needs a node. To re-record them you need a local Bitcoin Core; see `scripts/record-fixtures.ps1`. The snapshot Fixture (`tests/fixtures/snapshot/`, a regtest UTXO snapshot with `gettxout` for every coin) is recorded by `scripts/record-snapshot-fixture.ps1`.
 
