@@ -926,6 +926,11 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
     // Fees at 1.5 sat/vB, rounded up per transaction: 164 + 149 + 150 = 463
     // today, 1527 + 1527 = 3054 migrated. Input weights as in
     // aggregate_command_sorts_mapped_breakdown_rows_by_added_weight.
+    // Regimes: each migrated transaction is 4069/1018 (a), 3263/816 (b),
+    // 1646/412 with 2420 pqdata bytes (c), hand-derived in the library's
+    // migrate.rs. (b) fee 2 x 1224. Blocks needed is the exact
+    // max(weight / 4,000,000, pqdata / 10,000,000): (a) 8138 / 4 M = 0.0020345,
+    // (b) 6526 / 4 M = 0.0016315, (c) max(3292 / 4 M, 4840 / 10 M) = 0.000823.
     let errors = json
         .as_object_mut()
         .unwrap()
@@ -942,6 +947,14 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
             "migrated": {"weight": 8138, "vsize": 2036},
             "partially_mapped": {"weight": 400, "vsize": 100},
             "fee": {"baseline": 463, "migrated": 3054},
+            "regimes": [
+                {"regime": "today", "weight": 8138, "vsize": 2036, "pqdata_bytes": 0,
+                 "fee": 3054, "blocks_needed": 0.002_034_5},
+                {"regime": "one_to_six", "weight": 6526, "vsize": 1632, "pqdata_bytes": 0,
+                 "fee": 2448, "blocks_needed": 0.001_631_5},
+                {"regime": "pqdata_area", "weight": 3292, "vsize": 824, "pqdata_bytes": 4840,
+                 "fee": null, "blocks_needed": 0.000_823},
+            ],
             "breakdown": [
                 {"status": "mapped", "spend_type": "P2TR key-path",
                  "key_exposure": "Exposed in output", "inputs": 1,
@@ -988,6 +1001,7 @@ fn aggregate_command_json_without_a_fee_rate_or_a_fully_mapped_transaction() {
     assert_eq!(json["fee_rate"], serde_json::Value::Null);
     assert!(json.get("fee").is_none(), "{json}");
     assert_eq!(json["migrated"], serde_json::Value::Null);
+    assert_eq!(json["regimes"], serde_json::Value::Null);
     assert_eq!(json["counts"]["fully_mapped"], 0);
     assert_eq!(json["baseline"]["weight"], key_path_annex.weight);
     assert_eq!(json["errors"], serde_json::json!([]));
@@ -1407,4 +1421,68 @@ fn table_markdown_lists_every_row_and_the_footnotes() {
     for footnote in ["ajtowns", "sipa", "520", "6,000", "100 kB", "ab78e53"] {
         assert!(text.contains(footnote), "missing {footnote:?} in:\n{text}");
     }
+}
+
+#[test]
+fn migrate_command_json_prices_the_migrated_transaction_under_each_regime() {
+    let multisig = fixture("p2wsh-multisig");
+    let annex = fixture("p2tr-keypath-annex");
+
+    let mapped = run(
+        &["migrate", "--scheme", "ml-dsa-44", "--json", &multisig.hex],
+        None,
+    );
+    let unmapped = run(
+        &["migrate", "--scheme", "ml-dsa-44", "--json", &annex.hex],
+        None,
+    );
+
+    let mapped: serde_json::Value = serde_json::from_str(&stdout(&mapped)).expect("valid JSON");
+    // Hand-derived in the library's migrate.rs
+    // (multisig_spend_counts_every_pq_signature_under_each_regime).
+    assert_eq!(
+        mapped["regimes"],
+        serde_json::json!({
+            "today": {"weight": 9129, "vsize": 2283, "pqdata_bytes": 0},
+            "one_to_six": {"weight": 7516, "vsize": 1879, "pqdata_bytes": 0},
+            "pqdata_area": {"weight": 4283, "vsize": 1071, "pqdata_bytes": 4840},
+        })
+    );
+    let unmapped: serde_json::Value = serde_json::from_str(&stdout(&unmapped)).expect("valid JSON");
+    assert_eq!(unmapped["regimes"], serde_json::Value::Null);
+}
+
+#[test]
+fn aggregate_command_prints_a_row_per_pricing_regime() {
+    let p2wpkh = p2wpkh_fixture();
+    let multisig = fixture("p2wsh-multisig");
+
+    let output = run(
+        &["aggregate", "--scheme", "ml-dsa-44", "--fee-rate", "1.5"],
+        Some(&format!(
+            "{}
+{}
+",
+            p2wpkh.hex, multisig.hex
+        )),
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    // Totals as in the library's
+    // regimes_sum_fully_mapped_transactions_each_rounded_and_priced_on_its_own.
+    // Columns: WU, vsize, fee sat, pqdata bytes, blocks (to 0.1, rounded half
+    // up); (c) has no fee.
+    assert_eq!(
+        row_after(&text, "(a) today"),
+        ["13,198", "3,301", "4,952", "0", "0.0"]
+    );
+    assert_eq!(
+        row_after(&text, "(b) 1:6 signature bytes"),
+        ["10,779", "2,695", "4,043", "0", "0.0"]
+    );
+    assert_eq!(
+        row_after(&text, "(c) pqdata area"),
+        ["5,929", "1,483", "-", "7,260", "0.0"]
+    );
 }

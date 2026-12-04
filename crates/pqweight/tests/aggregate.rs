@@ -9,7 +9,7 @@ mod common;
 use common::{der_signature, fixtures_dir};
 use pqweight::{
     BaselineSpendType, BreakdownKind, BreakdownRow, ExposureRow, FeeRate, KeyExposure,
-    ParameterSet, UnmappedReason, aggregate,
+    ParameterSet, PricingRegime, UnmappedReason, aggregate,
 };
 
 /// A one-input, one-output segwit transaction with the given scriptSig and
@@ -321,4 +321,56 @@ fn a_mapped_breakdown_row_has_added_weight_and_an_unmapped_one_has_none() {
         .sum();
     let by_exposure: i64 = result.exposure.iter().map(ExposureRow::added_weight).sum();
     assert_eq!(by_spend_type, by_exposure);
+}
+
+#[test]
+fn regimes_sum_fully_mapped_transactions_each_rounded_and_priced_on_its_own() {
+    // Per-transaction values are hand-derived in migrate.rs (ML-DSA-44):
+    //            (a) WU / vB    (b) WU / vB    (c) WU / vB / pqdata
+    // P2WPKH     4,069 / 1,018  3,263 / 816    1,646 / 412 / 2,420
+    // multisig   9,129 / 2,283  7,516 / 1,879  4,283 / 1,071 / 4,840
+    // The annex spend is partially mapped, so no regime counts it.
+    // Fees at 1.5 sat/vB, each rounded up per transaction:
+    // (a) 1,527 + ceil(3,424.5) = 1,527 + 3,425 = 4,952
+    // (b) 1,224 + ceil(2,818.5) = 1,224 + 2,819 = 4,043
+    // (a) vsize 1,018 + 2,283 = 3,301, where one round-up of 13,198 / 4 gives 3,300.
+    let rate = FeeRate::parse("1.5").expect("valid rate");
+    let lines = vec![
+        fixture_hex("p2wpkh"),
+        fixture_hex("p2tr-keypath-annex"),
+        fixture_hex("p2wsh-multisig"),
+    ];
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, Some(rate));
+
+    let regimes = result.regimes.expect("two transactions are fully mapped");
+    let summary: Vec<_> = regimes
+        .iter()
+        .map(|r| (r.regime, r.weight, r.vsize, r.pqdata_bytes, r.fee))
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (PricingRegime::Today, 13_198, 3_301, 0, Some(4_952)),
+            (PricingRegime::OneToSix, 10_779, 2_695, 0, Some(4_043)),
+            (PricingRegime::PqdataArea, 5_929, 1_483, 7_260, None),
+        ]
+    );
+}
+
+#[test]
+fn regimes_are_absent_when_no_transaction_is_fully_mapped() {
+    let lines = vec![fixture_hex("p2tr-keypath-annex")];
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, None);
+    assert_eq!(result.regimes, None);
+}
+
+#[test]
+fn regime_fees_are_absent_without_a_fee_rate() {
+    let result = aggregate(
+        vec![fixture_hex("p2wpkh")].into_iter(),
+        ParameterSet::MlDsa44,
+        None,
+    );
+    let regimes = result.regimes.expect("fully mapped");
+    assert!(regimes.iter().all(|r| r.fee.is_none()));
 }

@@ -7,7 +7,13 @@ and measures it. It compares:
 
 - every mapped input's `template_weight`;
 - for fully mapped transactions, `migrated.weight`, `vsize`, `stripped_size` and
-  `total_size`.
+  `total_size`, and the weight, vsize and pqdata bytes under each Pricing regime
+  ("Pricing regimes on migrated transactions"): it finds the PQ signature items in the
+  witness it built, takes them out for (c), and prices (b) from their bytes.
+
+Then it sums its own per-transaction regime numbers and compares them with
+`pqweight aggregate --json --fee-rate 10` on the same lines: weight, vsize, pqdata
+bytes, fee and blocks needed per regime.
 
 It is written from `docs/migration-templates.md` only, not from `migration.rs`, so a
 misreading in the Rust can't be copied across. When the two disagree, that doc decides
@@ -43,6 +49,7 @@ Usage:
 """
 
 import hashlib
+from decimal import Decimal
 import json
 import subprocess
 import sys
@@ -321,14 +328,43 @@ def txid(raw_tx: dict) -> str:
     return hashlib.sha256(hashlib.sha256(serialize(raw_tx, with_witness=False)).digest()).digest()[::-1].hex()
 
 
-def check_transaction(label: str, raw: bytes, result: dict, scheme: str, counts: dict, mismatches: list) -> None:
+def regime_weights(migrated: dict, sig: bytes) -> dict:
+    """A fully mapped migrated transaction priced under each Pricing regime."""
+    today = measure(migrated)["weight"]
+    signature_count = sum(item == sig for tx_input in migrated["inputs"] for item in tx_input["witness"])
+    signature_bytes = signature_count * len(sig)
+    without_signatures = {
+        **migrated,
+        "inputs": [
+            {**tx_input, "witness": [item for item in tx_input["witness"] if item != sig]}
+            for tx_input in migrated["inputs"]
+        ],
+    }
+    # (c) keeps the migrated transaction's marker and flag, or their absence: a transaction
+    # of no-op inputs only stays legacy, and every template leaves at least a key behind.
+    stripped = len(serialize(without_signatures, with_witness=False))
+    pqdata_weight = 3 * stripped + len(serialize(without_signatures, with_witness=has_witness(migrated)))
+    weights = {
+        "today": (today, 0),
+        "one_to_six": (today - signature_bytes + ceil_div(4 * signature_bytes, 6), 0),
+        "pqdata_area": (pqdata_weight, signature_bytes),
+    }
+    return {
+        regime: {"weight": weight, "vsize": ceil_div(weight, 4), "pqdata_bytes": pqdata}
+        for regime, (weight, pqdata) in weights.items()
+    }
+
+
+def check_transaction(label: str, raw: bytes, result: dict, scheme: str, counts: dict, mismatches: list) -> dict | None:
+    """Compares one transaction; returns its regime weights when it is fully mapped."""
     sig_size, pk_size = PARAMETER_SETS[scheme]
-    sig, pk = bytes(sig_size), bytes(pk_size)
+    # A filler no kept witness item can equal, so regime_weights can find the signatures.
+    sig, pk = b"\xa5" * sig_size, bytes(pk_size)
     tx = parse_transaction(raw)
     name = f"{label} ({txid(tx)})"
     if len(result["inputs"]) != len(tx["inputs"]):
         mismatches.append(f"{name} {scheme}: pqweight reports {len(result['inputs'])} inputs, the transaction has {len(tx['inputs'])}")
-        return
+        return None
 
     migrated_inputs = []
     for index, (item, spend) in enumerate(zip(tx["inputs"], result["inputs"])):
@@ -340,7 +376,7 @@ def check_transaction(label: str, raw: bytes, result: dict, scheme: str, counts:
             migrated_inputs.append(migrate_input(item, spend, sig, pk))
         except ValueError as err:
             mismatches.append(f"{name} input {index} {spend['spend_type']} {scheme}: template does not apply: {err}")
-            return
+            return None
 
     migrated = {**tx, "inputs": migrated_inputs}
     segwit = has_witness(migrated)
@@ -355,12 +391,53 @@ def check_transaction(label: str, raw: bytes, result: dict, scheme: str, counts:
                 f"{name} input {index} {spend_type} {scheme}: template_weight pqweight {spend['template_weight']}, second calculation {ours}"
             )
 
-    if all(spend["status"] == "mapped" for spend in result["inputs"]):
-        ours = measure(migrated)
-        theirs = result["migrated"] or {}
-        for field, value in ours.items():
-            if theirs.get(field) != value:
-                mismatches.append(f"{name} {scheme}: migrated.{field} pqweight {theirs.get(field)}, second calculation {value}")
+    if not all(spend["status"] == "mapped" for spend in result["inputs"]):
+        return None
+    ours = measure(migrated)
+    theirs = result["migrated"] or {}
+    for field, value in ours.items():
+        if theirs.get(field) != value:
+            mismatches.append(f"{name} {scheme}: migrated.{field} pqweight {theirs.get(field)}, second calculation {value}")
+    regimes = regime_weights(migrated, sig)
+    if result.get("regimes") != regimes:
+        mismatches.append(f"{name} {scheme}: regimes pqweight {result.get('regimes')}, second calculation {regimes}")
+    return regimes
+
+
+# --- Aggregate regimes (docs/migration-templates.md, "Pricing regimes on migrated transactions")
+
+AGGREGATE_FEE_RATE = 10
+
+
+def check_aggregate_regimes(binary: str, scheme: str, hex_lines: list[str], per_tx: list[dict], mismatches: list) -> None:
+    """Sums the per-transaction regime weights and compares them with `aggregate --json`."""
+    completed = subprocess.run(
+        [binary, "aggregate", "--scheme", scheme, "--fee-rate", str(AGGREGATE_FEE_RATE), "--json"],
+        input="\n".join(hex_lines) + "\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    theirs = json.loads(completed.stdout, parse_float=Decimal)["regimes"]
+    if not per_tx:
+        if theirs is not None:
+            mismatches.append(f"aggregate {scheme}: regimes {theirs} with no fully mapped transaction")
+        return
+    ours = []
+    for regime in ("today", "one_to_six", "pqdata_area"):
+        weight = sum(tx[regime]["weight"] for tx in per_tx)
+        pqdata = sum(tx[regime]["pqdata_bytes"] for tx in per_tx)
+        vsize = sum(tx[regime]["vsize"] for tx in per_tx)
+        ours.append({
+            "regime": regime,
+            "weight": weight,
+            "vsize": vsize,
+            "pqdata_bytes": pqdata,
+            "fee": None if regime == "pqdata_area" else AGGREGATE_FEE_RATE * vsize,
+            "blocks_needed": max(Decimal(weight) / BLOCK_WEIGHT, Decimal(pqdata) / PQDATA_AREA),
+        })
+    if theirs != ours:
+        mismatches.append(f"aggregate {scheme}: regimes pqweight {theirs}, second calculation {ours}")
 
 
 # --- Move layouts (docs/migration-templates.md, "Move layouts") ----------------------
@@ -598,12 +675,17 @@ def main(argv: list[str]) -> int:
     counts: dict = {}
     mismatches: list[str] = []
     for scheme in PARAMETER_SETS:
-        results = run_pqweight(binary, scheme, [hex_ for _, hex_ in entries])
+        hex_lines = [hex_ for _, hex_ in entries]
+        results = run_pqweight(binary, scheme, hex_lines)
+        per_tx = []
         for (label, hex_), result in zip(entries, results):
             if "error" in result:
                 mismatches.append(f"{label} {scheme}: pqweight could not read it: {result['error']}")
                 continue
-            check_transaction(label, bytes.fromhex(hex_), result, scheme, counts, mismatches)
+            regimes = check_transaction(label, bytes.fromhex(hex_), result, scheme, counts, mismatches)
+            if regimes is not None:
+                per_tx.append(regimes)
+        check_aggregate_regimes(binary, scheme, hex_lines, per_tx, mismatches)
 
     spend_types = sorted({key for key, _ in counts} | (set(TEMPLATES) if fixtures else set()))
     width = max(len(s) for s in spend_types)

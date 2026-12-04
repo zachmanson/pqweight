@@ -170,6 +170,28 @@ Every PQ signature exceeds tapscript's 520-byte stack element limit, so every ro
 
 ML-DSA-44, 1-in/1-out: N = 4 × (10 + 41 + 43) = 376. Leaf = 3 + 1,312 + 1 = 1,316. PQ input witness = 1 + 3 + 2,420 + 3 + 1,316 + 1 + 33 = 3,777, W = 3,779. (a) 4,155 WU, vsize 1,039, fee 10,390, ratio 9.36, 962 per block. (b) 4,155 − 2,420 + ⌈9,680 / 6⌉ = 1,735 + 1,614 = 3,349. (c) 4,155 − 2,423 = 1,732 WU, pqdata 2,420, min(2,309, 4,132) = 2,309 per block.
 
+## Pricing regimes on migrated transactions
+
+How `migrate` and `aggregate` price a real migrated transaction under each Pricing regime (ticket 04 of the weight-table spec). The rules are the ones in "Transaction shape", "Pricing regimes", applied to the bytes the templates above build. Only fully mapped transactions have a migrated total, so only they are priced.
+
+**PQ signatures.** The signature items a template writes, each `SIG` bytes:
+
+- P2WPKH, P2SH-P2WPKH, P2PKH, P2TR key-path, P2TR script-path single-key: one.
+- P2WSH, P2SH-P2WSH and P2SH multisig: m, every signature counts.
+- P2WSH and P2SH-P2WSH contract: one per signature it swaps (each strict-DER stack item).
+- Pay-to-anchor, coinbase: none.
+
+`S` = the transaction's signature count × `SIG`. `P` = the witness bytes those items take: compact(`SIG`) + `SIG` each.
+
+- **(a)** weight = the migrated weight.
+- **(b)** weight = migrated weight − S + ⌈4S / 6⌉, rounded once per transaction.
+- **(c)** every signature item leaves its input's witness, which keeps its other items. Weight = migrated weight − P − whatever each input's item count loses by being re-encoded with fewer items (a compact size: nothing unless the count crosses 252, which no template here does in practice). pqdata bytes = S. No fee.
+- vsize = ⌈weight / 4⌉ in every regime.
+
+`aggregate` sums each regime over the fully mapped transactions, as it sums the migrated total: vsize and fee per transaction, each rounded up on its own. Blocks needed = max(Σ weight / 4,000,000, Σ pqdata bytes / 10,000,000).
+
+Worked check, the `p2wsh-multisig` Fixture (2-of-3) at ML-DSA-44: migrated 9,129 WU, S = 4,840. (b) 9,129 − 4,840 + ⌈19,360 / 6⌉ = 4,289 + 3,227 = 7,516. (c) 9,129 − 2 × 2,423 = 4,283 WU (the item count goes 4 → 2, still 1 byte), pqdata 4,840.
+
 ## Move layouts
 
 The transactions **Move cost** counts (ticket 22): an unspent **Exposed coin** spent with today's signature, before any soft fork disables it, into a PQ output. Unlike the templates above, nothing here is post-quantum except the output; these are stated assumptions in the same sense as ADR 0002.

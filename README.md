@@ -135,6 +135,12 @@ migrated vsize: 5346
 baseline fee: 2355 sat
 migrated fee: 26730 sat
 partially mapped baseline weight: 0 (0.0% of baseline)
+by pricing regime (fully mapped transactions only)
+  regime                       WU  vsize  fee sat  pqdata bytes  blocks
+  (a) today                21,374  5,346   26,730             0     0.0
+  (b) 1:6 signature bytes  17,343  4,337   21,685             0     0.0
+  (c) pqdata area           9,259  2,316        -        12,100     0.0
+(b) weighs each PQ signature byte at 4/6 WU (ajtowns' 1:6 example); (c) moves PQ signatures to a separate 10,000,000-byte pqdata area outside the 4,000,000 WU limit (ajtowns' sizing), which no proposal prices. Neither is a proposal. blocks = max(WU / 4,000,000, pqdata bytes / 10,000,000)
 by spend type (WU columns are Input weight; added = post-quantum - today)
   spend type                   inputs  % inputs  today WU  % today  post-quantum WU  added WU  % added
 mapped
@@ -155,10 +161,11 @@ by key exposure (mapped = inputs with a template; WU columns before "unmapped" a
 How to read it:
 
 - **Migrated totals only include fully mapped transactions.** A transaction with any unmapped input still counts toward the baseline but never the migrated total, and `partially mapped baseline weight` tells you how much of the baseline that left out.
+- **Pricing regimes** price the same fully mapped transactions under the three regimes `table` uses (below), counting every PQ signature a template writes, multisig included. Each transaction gets its own vsize and fee, as in the totals. `blocks` is how many blocks they would fill: under (c), whichever of the weight limit and the pqdata area runs out first. The rules are in [docs/migration-templates.md](docs/migration-templates.md), "Pricing regimes on migrated transactions".
 - **Breakdown** splits inputs by spend type (and by Unmapped reason), so you can see which spend types drive the growth. WU columns are Input weight. Mapped rows are sorted by `added WU`, the block space migrating that spend type would add; `% added` is its share of the total Added weight, the same total as the key exposure table's. Unmapped rows have no Added weight and are sorted by baseline Input weight.
 - **Key exposure** splits the same inputs by where their public key sat before the spend. `Exposed in output` (P2TR, P2PK) is open to a long-exposure quantum attack; `Hashed until spend` (P2WPKH, P2PKH, ...) only once the key is revealed. `added WU` is the block space migrating just that group would add.
 
-`--json` prints the same report as one object (`scheme`, `fee_rate`, `counts`, `baseline`, `migrated`, `partially_mapped`, `fee`, `breakdown`, `key_exposure`, `errors`), using `migrate --json`'s names for spend types, thresholds and Unmapped reasons. `migrated` is `null` when no transaction is fully mapped, and `fee` is left out without `--fee-rate`:
+`--json` prints the same report as one object (`scheme`, `fee_rate`, `counts`, `baseline`, `migrated`, `partially_mapped`, `fee`, `regimes`, `breakdown`, `key_exposure`, `errors`), using `migrate --json`'s names for spend types, thresholds and Unmapped reasons. `migrated` and `regimes` are `null` when no transaction is fully mapped, `fee` is left out without `--fee-rate`, and each regime's `fee` is `null` without it (and always under (c)). `blocks_needed` is exact, not rounded. `migrate --json` gives the same per-transaction `regimes` (weight, vsize, pqdata bytes):
 
 ```sh
 pqweight aggregate --scheme ml-dsa-44 --json sample.txt | jq '.breakdown[] | select(.status == "mapped") | [.spend_type, .added_weight]'

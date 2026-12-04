@@ -5,6 +5,7 @@
 use crate::migration::{
     BaselineSpendType, InputResult, KeyExposure, Migration, ParameterSet, UnmappedReason, migrate,
 };
+use crate::table::PricingRegime;
 use crate::{FeeRate, Hash256, TransactionWeight, fee, parse_block, transaction_weight};
 
 /// Weight and vsize summed across transactions.
@@ -24,6 +25,29 @@ pub struct AggregateFeeTotals {
     /// Summed over fully-mapped transactions only. `None` when none exist.
     pub migrated: Option<u64>,
 }
+
+/// The fully mapped transactions summed under one **Pricing regime**, each
+/// transaction rounded to its own vsize and fee, as for [`AggregateFeeTotals`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegimeTotals {
+    pub regime: PricingRegime,
+    /// Weight counted toward the 4,000,000 WU block limit.
+    pub weight: u64,
+    pub vsize: u64,
+    /// Bytes in the separate pqdata area; zero outside
+    /// [`PricingRegime::PqdataArea`].
+    pub pqdata_bytes: u64,
+    /// `None` when no fee rate was given, and under
+    /// [`PricingRegime::PqdataArea`], which no proposal prices.
+    pub fee: Option<u64>,
+}
+
+/// The Pricing regimes in the order [`AggregateResult::regimes`] lists them.
+const REGIMES: [PricingRegime; 3] = [
+    PricingRegime::Today,
+    PricingRegime::OneToSix,
+    PricingRegime::PqdataArea,
+];
 
 /// A line that failed to parse as a transaction (or, for
 /// [`aggregate_blocks`], to verify as a block): recorded, not silently
@@ -118,6 +142,10 @@ pub struct AggregateResult {
     pub partially_mapped: AggregateTotals,
     /// `None` unless a fee rate was given.
     pub fees: Option<AggregateFeeTotals>,
+    /// The fully mapped transactions under each Pricing regime: (a), (b),
+    /// (c) in that order. `None` when no transaction is fully mapped, as for
+    /// `migrated`; (a) repeats `migrated` and the migrated fee.
+    pub regimes: Option<[RegimeTotals; 3]>,
     pub counts: AggregateCounts,
     /// One row per kind of input seen, in order of first appearance.
     pub breakdown: Vec<BreakdownRow>,
@@ -260,7 +288,6 @@ fn measure_block(
 }
 
 /// Running sums over the transactions added so far.
-#[derive(Default)]
 struct Sums {
     baseline: AggregateTotals,
     migrated: AggregateTotals,
@@ -269,6 +296,28 @@ struct Sums {
     migrated_fee: u64,
     counts: AggregateCounts,
     breakdown: Vec<BreakdownRow>,
+    regimes: [RegimeTotals; 3],
+}
+
+impl Default for Sums {
+    fn default() -> Self {
+        Self {
+            baseline: AggregateTotals::default(),
+            migrated: AggregateTotals::default(),
+            partially_mapped: AggregateTotals::default(),
+            baseline_fee: 0,
+            migrated_fee: 0,
+            counts: AggregateCounts::default(),
+            breakdown: Vec::new(),
+            regimes: REGIMES.map(|regime| RegimeTotals {
+                regime,
+                weight: 0,
+                vsize: 0,
+                pqdata_bytes: 0,
+                fee: None,
+            }),
+        }
+    }
 }
 
 impl Sums {
@@ -298,6 +347,20 @@ impl Sums {
             if let Some(rate) = fee_rate {
                 self.migrated_fee += fee(total.vsize, rate);
             }
+            for totals in &mut self.regimes {
+                let priced = tx
+                    .migration
+                    .regime_weight(totals.regime)
+                    .expect("a fully mapped transaction has a regime weight");
+                totals.weight += priced.weight;
+                totals.vsize += priced.vsize;
+                totals.pqdata_bytes += priced.pqdata_bytes;
+                if let Some(rate) = fee_rate
+                    && totals.regime.has_fee()
+                {
+                    *totals.fee.get_or_insert(0) += fee(priced.vsize, rate);
+                }
+            }
         } else {
             self.counts.partially_mapped += 1;
             self.partially_mapped.weight += tx.baseline.weight;
@@ -321,6 +384,7 @@ impl Sums {
                 baseline: self.baseline_fee,
                 migrated: any_mapped.then_some(self.migrated_fee),
             }),
+            regimes: any_mapped.then_some(self.regimes),
             counts: self.counts,
             exposure: exposure_rows(&self.breakdown),
             breakdown: self.breakdown,

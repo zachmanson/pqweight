@@ -8,8 +8,8 @@ mod common;
 
 use common::{decode_hex, der_signature, fixtures_dir};
 use pqweight::{
-    BaselineSpendType, InputResult, MultisigThreshold, ParameterSet, UnmappedReason, migrate,
-    transaction_weight,
+    BaselineSpendType, InputResult, MultisigThreshold, ParameterSet, PricingRegime, UnmappedReason,
+    migrate, transaction_weight,
 };
 use proptest::prelude::*;
 
@@ -2247,4 +2247,83 @@ proptest! {
         // it) rather than to pin an exact value.
         prop_assert!(migrated.weight + removable >= baseline.weight);
     }
+}
+
+/// `(weight, vsize, pqdata bytes)` of a migration under each Pricing regime,
+/// in the order (a), (b), (c).
+fn regime_weights(tx: &[u8]) -> Vec<Option<(u64, u64, u64)>> {
+    let migration = migrate(tx, ParameterSet::MlDsa44).expect("valid transaction");
+    [
+        PricingRegime::Today,
+        PricingRegime::OneToSix,
+        PricingRegime::PqdataArea,
+    ]
+    .into_iter()
+    .map(|regime| {
+        migration
+            .regime_weight(regime)
+            .map(|w| (w.weight, w.vsize, w.pqdata_bytes))
+    })
+    .collect()
+}
+
+#[test]
+fn one_input_spend_is_priced_under_each_regime() {
+    // P2WPKH Fixture at ML-DSA-44: migrated weight 4,069 today, one 2,420-byte
+    // signature, whose witness item is 3 + 2,420 = 2,423 bytes.
+    // (b) 4,069 - 2,420 + ceil(4 x 2,420 / 6) = 4,069 - 2,420 + 1,614 = 3,263.
+    // (c) 4,069 - 2,423 = 1,646; the item count goes 2 -> 1, still 1 byte.
+    assert_eq!(
+        regime_weights(&load_fixture("p2wpkh")),
+        vec![
+            Some((4069, 1018, 0)),
+            Some((3263, 816, 0)),
+            Some((1646, 412, 2420)),
+        ]
+    );
+}
+
+#[test]
+fn multisig_spend_counts_every_pq_signature_under_each_regime() {
+    // 2-of-3 P2WSH multisig Fixture at ML-DSA-44: migrated weight 9,129 today,
+    // two signatures, 4,840 bytes.
+    // (b) 9,129 - 4,840 + ceil(4 x 4,840 / 6) = 9,129 - 4,840 + 3,227 = 7,516.
+    // (c) 9,129 - 2 x 2,423 = 4,283; the item count goes 4 -> 2.
+    assert_eq!(
+        regime_weights(&load_fixture("p2wsh-multisig")),
+        vec![
+            Some((9129, 2283, 0)),
+            Some((7516, 1879, 0)),
+            Some((4283, 1071, 4840)),
+        ]
+    );
+}
+
+#[test]
+fn legacy_spend_with_no_signature_costs_the_same_under_every_regime() {
+    // A legacy pay-to-anchor spend: version 4, input count 1, input 41, output
+    // count 1, output 9, locktime 4 = 60 bytes, 240 WU. It stays legacy after
+    // migration (no witness section to add) and has no PQ signature, so no
+    // regime changes it.
+    let tx = legacy_tx_with_script_sig(&[]);
+    assert_eq!(
+        regime_weights(&tx),
+        vec![Some((240, 60, 0)), Some((240, 60, 0)), Some((240, 60, 0))]
+    );
+}
+
+#[test]
+fn contract_spend_counts_each_signature_it_swaps_under_each_regime() {
+    // `p2wsh-contract-claim` Fixture at ML-DSA-44: two ECDSA signatures and a
+    // preimage on the stack, migrated weight 7,905 today, so S = 4,840.
+    // (b) 7,905 - 4,840 + ceil(4 x 4,840 / 6) = 3,065 + 3,227 = 6,292.
+    // (c) 7,905 - 2 x 2,423 = 3,059; the preimage stays in the witness.
+    assert_eq!(
+        regime_weights(&load_fixture("p2wsh-contract-claim")),
+        vec![
+            Some((7905, 1977, 0)),
+            Some((6292, 1573, 0)),
+            Some((3059, 765, 4840)),
+        ]
+    );
 }

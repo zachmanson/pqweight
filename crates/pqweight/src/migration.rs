@@ -5,6 +5,7 @@
 //! (see ADR-0002).
 
 use crate::parser::{self, ParsedInput};
+use crate::table::{PqSignatures, PricingRegime, RegimeWeight, regime_weight};
 use crate::{ParseError, TransactionWeight};
 
 /// A specific configuration of a **Signature scheme** with fixed sizes.
@@ -274,6 +275,19 @@ pub struct Migration {
     /// The stated facts this migration relies on (ADR-0002): Bitcoin has no PQ
     /// opcode, so every template is an assumption, not an enforced rule.
     pub assumptions: Vec<&'static str>,
+    /// What the migrated transaction's PQ signatures take up, for
+    /// [`Migration::regime_weight`].
+    pq_signatures: PqSignatures,
+}
+
+impl Migration {
+    /// The migrated transaction's size under a **Pricing regime**. `None`
+    /// unless every input is mapped, as for [`Migration::migrated`].
+    #[must_use]
+    pub fn regime_weight(&self, regime: PricingRegime) -> Option<RegimeWeight> {
+        self.migrated
+            .map(|total| regime_weight(regime, total.weight, self.pq_signatures))
+    }
 }
 
 /// Bitcoin Core's `MAX_STANDARD_TX_WEIGHT`: relay policy, not a consensus rule.
@@ -362,6 +376,7 @@ pub fn migrate(bytes: &[u8], parameter_set: ParameterSet) -> Result<Migration, P
     let mut baseline_input_stripped_size = 0;
     let mut migrated_input_stripped_size = 0;
     let mut migrated_witness_total = 0;
+    let mut pq_signatures = PqSignatures::default();
     let is_coinbase = matches!(tx.inputs.as_slice(), [input] if is_null_outpoint(input));
     let spend_types: Vec<Option<BaselineSpendType>> = tx
         .inputs
@@ -397,6 +412,15 @@ pub fn migrate(bytes: &[u8], parameter_set: ParameterSet) -> Result<Migration, P
                 };
                 migrated_input_stripped_size += non_witness_size;
                 migrated_witness_total += witness_size;
+                if migrated_is_segwit {
+                    let (signatures, items) = migrated_signatures(spend_type, input);
+                    let signature = parameter_set.signature_size();
+                    pq_signatures.bytes += signatures * signature;
+                    pq_signatures.witness_bytes += signatures
+                        * (compact_size_len(signature) + signature)
+                        + compact_size_len(items)
+                        - compact_size_len(items - signatures);
+                }
                 InputResult::Mapped {
                     spend_type,
                     baseline_weight,
@@ -444,7 +468,41 @@ pub fn migrate(bytes: &[u8], parameter_set: ParameterSet) -> Result<Migration, P
         migrated,
         exceeds_relay_limit,
         assumptions,
+        pq_signatures,
     })
+}
+
+/// How many PQ signatures a mapped input's migrated witness holds, and how
+/// many items that witness has in all. Mirrors [`migrated_witness_size`].
+fn migrated_signatures(spend_type: BaselineSpendType, input: &ParsedInput<'_>) -> (u64, u64) {
+    let witness = input.witness.as_deref().unwrap_or(&[]);
+    match spend_type {
+        BaselineSpendType::P2wpkh
+        | BaselineSpendType::P2trKeyPath
+        | BaselineSpendType::P2shP2wpkh
+        | BaselineSpendType::P2pkh => (1, 2),
+        BaselineSpendType::PayToAnchor | BaselineSpendType::Coinbase => (0, witness.len() as u64),
+        BaselineSpendType::P2wshMultisig(threshold)
+        | BaselineSpendType::P2shP2wshMultisig(threshold)
+        | BaselineSpendType::P2shMultisig(threshold) => {
+            let m = u64::from(threshold.m);
+            (m, m + 2)
+        }
+        BaselineSpendType::P2trScriptPathSingleKey => {
+            let spend =
+                single_key_leaf_spend(witness).expect("classified as a single-key leaf spend");
+            (1, spend.stack.len() as u64 + 2)
+        }
+        BaselineSpendType::P2wshContract | BaselineSpendType::P2shP2wshContract => {
+            let spend = contract_spend(witness).expect("classified as a contract spend");
+            let signatures = spend
+                .stack
+                .iter()
+                .filter(|stack_item| is_strict_der_signature(stack_item))
+                .count();
+            (signatures as u64, spend.stack.len() as u64 + 1)
+        }
+    }
 }
 
 /// The outpoint a coinbase input spends: an all-zero txid and index `0xffffffff`.

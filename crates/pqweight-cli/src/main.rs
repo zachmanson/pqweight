@@ -6,9 +6,9 @@ use pqweight::{
     AggregateResult, BaselineSpendType, BlockRow, BreakdownKind, BreakdownRow, ExposedType,
     ExposureRow, FeeRate, Hash256, InputResult, KeyExposure, MAX_BLOCK_WEIGHT,
     MOVE_COST_ASSUMPTIONS, Migration, MoveCost, MoveCostRow, MoveCostTotals, MultisigThreshold,
-    PQDATA_AREA_BYTES, ParameterSet, PricingRegime, RELAY_WEIGHT_LIMIT, SnapshotHeader,
-    TABLE_FEE_RATE, TableRow, TransactionWeight, UnmappedReason, aggregate, aggregate_blocks, fee,
-    read_snapshot, table,
+    PQDATA_AREA_BYTES, ParameterSet, PricingRegime, RELAY_WEIGHT_LIMIT, RegimeTotals,
+    SnapshotHeader, TABLE_FEE_RATE, TableRow, TransactionWeight, UnmappedReason, aggregate,
+    aggregate_blocks, fee, read_snapshot, table,
 };
 
 fn main() -> ExitCode {
@@ -250,6 +250,15 @@ const REGIMES: [(PricingRegime, &str, &str); 3] = [
         "(c) pqdata area: PQ signatures outside the 4 M WU limit [5]",
     ),
 ];
+
+/// A Pricing regime's JSON key, as `table --json` names it.
+fn regime_key(regime: PricingRegime) -> &'static str {
+    REGIMES
+        .iter()
+        .find(|(r, _, _)| *r == regime)
+        .map(|(_, key, _)| *key)
+        .expect("every regime is in REGIMES")
+}
 
 /// `part / whole` to two decimal places, rounded half up, such as `9.36`.
 /// `whole` must not be zero.
@@ -505,6 +514,13 @@ fn aggregate_json(
             fees.baseline
         )
     });
+    let regimes = result.regimes.map_or_else(
+        || "null".to_string(),
+        |regimes| {
+            let rows: Vec<String> = regimes.iter().map(regime_totals_json).collect();
+            format!("[{}]", rows.join(","))
+        },
+    );
     let breakdown: Vec<String> = sorted_breakdown(&result.breakdown)
         .into_iter()
         .map(breakdown_row_json)
@@ -543,7 +559,7 @@ fn aggregate_json(
         String::new()
     };
     format!(
-        r#"{{"scheme":"{}","fee_rate":{},"counts":{{"parsed":{},"fully_mapped":{},"partially_mapped":{},"unmapped_inputs":{},"parse_errors":{}}},"baseline":{},"migrated":{migrated},"partially_mapped":{}{fee_field},"breakdown":[{}],"key_exposure":[{}]{blocks_field},"errors":[{}]}}"#,
+        r#"{{"scheme":"{}","fee_rate":{},"counts":{{"parsed":{},"fully_mapped":{},"partially_mapped":{},"unmapped_inputs":{},"parse_errors":{}}},"baseline":{},"migrated":{migrated},"partially_mapped":{}{fee_field},"regimes":{regimes},"breakdown":[{}],"key_exposure":[{}]{blocks_field},"errors":[{}]}}"#,
         scheme_name(parameter_set),
         fee_rate.map_or_else(|| "null".to_string(), |rate| rate.to_string()),
         counts.parsed,
@@ -562,10 +578,41 @@ fn aggregate_json(
     )
 }
 
+/// One `aggregate --json` regime row.
+fn regime_totals_json(totals: &RegimeTotals) -> String {
+    format!(
+        r#"{{"regime":"{}","weight":{},"vsize":{},"pqdata_bytes":{},"fee":{},"blocks_needed":{}}}"#,
+        regime_key(totals.regime),
+        totals.weight,
+        totals.vsize,
+        totals.pqdata_bytes,
+        totals
+            .fee
+            .map_or_else(|| "null".to_string(), |fee| fee.to_string()),
+        exact_decimal(blocks_needed(totals)),
+    )
+}
+
+/// One hundred-millionth of a block, the unit [`blocks_needed`] counts in:
+/// both block limits divide 10^8 evenly, so the count is exact.
+const BLOCK_FRACTION: u64 = 100_000_000;
+
+/// Blocks a regime's transactions fill, in hundred-millionths:
+/// max(weight / [`MAX_BLOCK_WEIGHT`], pqdata bytes / [`PQDATA_AREA_BYTES`]).
+fn blocks_needed(totals: &RegimeTotals) -> u64 {
+    let by_weight = totals.weight * (BLOCK_FRACTION / MAX_BLOCK_WEIGHT);
+    let by_pqdata = totals.pqdata_bytes * (BLOCK_FRACTION / PQDATA_AREA_BYTES);
+    by_weight.max(by_pqdata)
+}
+
 /// `weight` as an exact decimal multiple of [`MAX_BLOCK_WEIGHT`]: weight x 25
 /// / 10^8, so at most 8 decimal places and no float rounding.
 fn limit_multiple(weight: u64) -> String {
-    let scaled = weight * 25;
+    exact_decimal(weight * (BLOCK_FRACTION / MAX_BLOCK_WEIGHT))
+}
+
+/// `scaled` hundred-millionths as an exact decimal without trailing zeros.
+fn exact_decimal(scaled: u64) -> String {
     let fraction = format!("{:08}", scaled % 100_000_000);
     let fraction = fraction.trim_end_matches('0');
     if fraction.is_empty() {
@@ -718,6 +765,7 @@ fn aggregate_human(result: &AggregateResult, blocks: bool) -> String {
         result.partially_mapped.weight,
         percent(result.partially_mapped.weight, result.baseline.weight)
     ));
+    lines.extend(regimes_table(result.regimes.as_ref()));
     lines.extend(breakdown_table(&result.breakdown));
     lines.extend(exposure_table(&result.exposure));
     if blocks {
@@ -736,6 +784,46 @@ fn aggregate_human(result: &AggregateResult, blocks: bool) -> String {
         }
     }
     lines.join("\n")
+}
+
+/// The fully mapped transactions under each Pricing regime, with what (b)
+/// and (c) are and how blocks are counted.
+fn regimes_table(regimes: Option<&[RegimeTotals; 3]>) -> Vec<String> {
+    let mut lines = vec!["by pricing regime (fully mapped transactions only)".to_string()];
+    let Some(regimes) = regimes else {
+        lines.push("  (none: no fully mapped transactions)".to_string());
+        return lines;
+    };
+    let mut rows = vec![cells(&[
+        "regime",
+        "WU",
+        "vsize",
+        "fee sat",
+        "pqdata bytes",
+        "blocks",
+    ])];
+    for totals in regimes {
+        let label = match totals.regime {
+            PricingRegime::Today => "(a) today",
+            PricingRegime::OneToSix => "(b) 1:6 signature bytes",
+            PricingRegime::PqdataArea => "(c) pqdata area",
+        };
+        let tenths = (blocks_needed(totals) * 10 + BLOCK_FRACTION / 2) / BLOCK_FRACTION;
+        rows.push(vec![
+            label.to_string(),
+            grouped(totals.weight),
+            grouped(totals.vsize),
+            totals.fee.map_or_else(dash, grouped),
+            grouped(totals.pqdata_bytes),
+            format!("{}.{}", tenths / 10, tenths % 10),
+        ]);
+    }
+    lines.extend(aligned(&rows, "  "));
+    lines.push(
+        "(b) weighs each PQ signature byte at 4/6 WU (ajtowns' 1:6 example); (c) moves PQ signatures to a separate 10,000,000-byte pqdata area outside the 4,000,000 WU limit (ajtowns' sizing), which no proposal prices. Neither is a proposal. blocks = max(WU / 4,000,000, pqdata bytes / 10,000,000)"
+            .to_string(),
+    );
+    lines
 }
 
 /// The breakdown as two sections, Mapped rows then Unmapped rows, in
@@ -1253,9 +1341,26 @@ fn migrate_json(
         _ => String::new(),
     };
 
+    // Every regime is priced or none is: both need a migrated total.
+    let regimes = REGIMES
+        .iter()
+        .map(|(regime, key, _)| {
+            migration.regime_weight(*regime).map(|priced| {
+                format!(
+                    r#""{key}":{{"weight":{},"vsize":{},"pqdata_bytes":{}}}"#,
+                    priced.weight, priced.vsize, priced.pqdata_bytes
+                )
+            })
+        })
+        .collect::<Option<Vec<String>>>()
+        .map_or_else(
+            || "null".to_string(),
+            |fields| format!("{{{}}}", fields.join(",")),
+        );
+
     let line_field = line.map_or_else(String::new, |line| format!(r#""line":{line},"#));
     format!(
-        r#"{{{line_field}"inputs":[{}],"baseline":{},"migrated":{migrated},"exceeds_relay_limit":{exceeds_relay_limit},"assumptions":[{}]{fee_field}}}"#,
+        r#"{{{line_field}"inputs":[{}],"baseline":{},"migrated":{migrated},"regimes":{regimes},"exceeds_relay_limit":{exceeds_relay_limit},"assumptions":[{}]{fee_field}}}"#,
         inputs.join(","),
         weight_json(baseline),
         assumptions.join(","),

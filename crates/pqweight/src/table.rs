@@ -63,6 +63,15 @@ pub enum PricingRegime {
     PqdataArea,
 }
 
+impl PricingRegime {
+    /// Whether a proposal prices this regime's bytes, so it has a fee. No
+    /// proposal prices the pqdata area.
+    #[must_use]
+    pub fn has_fee(self) -> bool {
+        self != Self::PqdataArea
+    }
+}
+
 /// What a row costs under one Pricing regime.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RegimeCost {
@@ -111,38 +120,77 @@ const INPUT_NON_WITNESS_WEIGHT: u64 = 4 * (36 + 1 + 4);
 /// A P2TR key-path witness: item count 1, length 1, 64-byte Schnorr signature.
 const P2TR_KEY_PATH_WITNESS: u64 = 1 + 1 + 64;
 
+/// A transaction's size under one Pricing regime.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RegimeWeight {
+    /// Weight counted toward the 4,000,000 WU block limit.
+    pub weight: u64,
+    /// `weight` divided by 4, rounded up.
+    pub vsize: u64,
+    /// Bytes outside the 4,000,000 WU limit, in a separate area. Zero except
+    /// under [`PricingRegime::PqdataArea`].
+    pub pqdata_bytes: u64,
+}
+
+/// What one transaction's PQ signatures take up, the input every regime's
+/// rule needs beyond today's weight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct PqSignatures {
+    /// The PQ signatures' own bytes, summed over the transaction.
+    pub(crate) bytes: u64,
+    /// Witness bytes that leave when the signature items move out: each
+    /// item's length prefix and bytes, plus however much shorter each input's
+    /// item count gets.
+    pub(crate) witness_bytes: u64,
+}
+
+/// Prices one transaction, whose weight today is `weight`, under `regime`.
+/// The one place each regime's rule is written; `docs/migration-templates.md`
+/// states the same rules.
+pub(crate) fn regime_weight(
+    regime: PricingRegime,
+    weight: u64,
+    signatures: PqSignatures,
+) -> RegimeWeight {
+    let (weight, pqdata_bytes) = match regime {
+        PricingRegime::Today => (weight, 0),
+        PricingRegime::OneToSix => (
+            weight - signatures.bytes + (4 * signatures.bytes).div_ceil(6),
+            0,
+        ),
+        PricingRegime::PqdataArea => (weight - signatures.witness_bytes, signatures.bytes),
+    };
+    RegimeWeight {
+        weight,
+        vsize: weight.div_ceil(4),
+        pqdata_bytes,
+    }
+}
+
 impl TableRow {
     /// What this row costs under `regime`.
     #[must_use]
     pub fn cost(&self, regime: PricingRegime) -> RegimeCost {
         let inputs = self.shape.inputs;
-        let non_witness = OVERHEAD_WEIGHT
+        let today = OVERHEAD_WEIGHT
             + inputs * INPUT_NON_WITNESS_WEIGHT
-            + self.shape.outputs * OUTPUT_WEIGHT;
-        let witness = inputs * pq_witness_size(self.signer);
-        let signature_bytes = inputs * self.signer.signature_size;
-        let signature_items = inputs * signature_item_size(self.signer);
-        // (weight, whether a proposal prices it, bytes in the pqdata area)
-        let (weight, has_fee, pqdata_bytes) = match regime {
-            PricingRegime::Today => (non_witness + witness, true, 0),
-            PricingRegime::OneToSix => (
-                non_witness + witness - signature_bytes + (4 * signature_bytes).div_ceil(6),
-                true,
-                0,
-            ),
-            // The item count stays 1 byte: two items remain per input.
-            PricingRegime::PqdataArea => (
-                non_witness + witness - signature_items,
-                false,
-                signature_bytes,
-            ),
+            + self.shape.outputs * OUTPUT_WEIGHT
+            + inputs * pq_witness_size(self.signer);
+        // The item count stays 1 byte: two items remain per input.
+        let signatures = PqSignatures {
+            bytes: inputs * self.signer.signature_size,
+            witness_bytes: inputs * signature_item_size(self.signer),
         };
-        let vsize = weight.div_ceil(4);
+        let RegimeWeight {
+            weight,
+            vsize,
+            pqdata_bytes,
+        } = regime_weight(regime, today, signatures);
         let by_weight = MAX_BLOCK_WEIGHT / weight;
         RegimeCost {
             weight,
             vsize,
-            fee: has_fee.then_some(vsize * TABLE_FEE_RATE),
+            fee: regime.has_fee().then_some(vsize * TABLE_FEE_RATE),
             pqdata_bytes,
             max_txs_per_block: match pqdata_bytes {
                 0 => by_weight,
