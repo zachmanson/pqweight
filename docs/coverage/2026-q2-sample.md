@@ -189,14 +189,16 @@ Same ten blocks, `pqweight aggregate --json --fee-rate 10` at every parameter se
 
 | Parameter set | (a) WU | (b) WU | (c) WU | (c) pqdata bytes | Blocks needed (a) / (b) / (c) | × today (a) / (b) / (c) |
 |---|---|---|---|---|---|---|
-| ML-DSA-44 | 297,233,527 | 239,593,978 | 124,020,526 | 172,998,540 | 74.3 / 59.9 / 31.0 | 8.10× / 6.53× / 3.38× |
-| ML-DSA-65 | 407,550,910 | 328,700,749 | 170,785,966 | 236,550,483 | 101.9 / 82.2 / 42.7 | 11.10× / 8.95× / 4.65× |
-| ML-DSA-87 | 548,536,216 | 438,294,090 | 217,551,406 | 330,770,349 | 137.1 / 109.6 / 54.4 | 14.94× / 11.94× / 5.93× |
-| Falcon-512 | 141,520,864 | 125,650,750 | 93,696,061 | 47,610,342 | 35.4 / 31.4 / 23.4 | 3.85× / 3.42× / 2.55× |
-| SLH-DSA-128s | 592,147,343 | 404,973,350 | 30,331,010 | 561,601,872 | 148.0 / 101.2 / 56.2* | 16.13× / 11.03× / 6.12×* |
-| SLH-DSA-128f | 1,252,115,327 | 844,925,375 | 30,331,010 | 1,221,569,856 | 313.0 / 211.2 / 122.2* | 34.11× / 23.02× / 13.31×* |
+| ML-DSA-44 | 297,233,527 | 239,593,978 | 124,020,526 | 173,213,001 | 74.3 / 59.9 / 31.0 | 8.10× / 6.53× / 3.38× |
+| ML-DSA-65 | 407,550,910 | 328,700,749 | 170,785,966 | 236,764,944 | 101.9 / 82.2 / 42.7 | 11.10× / 8.95× / 4.65× |
+| ML-DSA-87 | 548,536,216 | 438,294,090 | 217,551,406 | 330,984,810 | 137.1 / 109.6 / 54.4 | 14.94× / 11.94× / 5.93× |
+| Falcon-512 | 141,520,864 | 125,650,750 | 93,696,061 | 47,824,803 | 35.4 / 31.4 / 23.4 | 3.85× / 3.42× / 2.55× |
+| SLH-DSA-128s | 592,147,343 | 404,973,350 | 30,331,010 | 561,816,333 | 148.0 / 101.2 / 56.2* | 16.13× / 11.03× / 6.12×* |
+| SLH-DSA-128f | 1,252,115,327 | 844,925,375 | 30,331,010 | 1,221,784,317 | 313.0 / 211.2 / 122.2* | 34.11× / 23.02× / 13.31×* |
 
 \* The pqdata area, not weight, is the binding limit.
+
+2026-12-05: pqdata bytes now count each signature's 3-byte length prefix, which (c) moves out of the witness along with the signature (it had been dropped from both counts). Rerun on the same blocks: only the pqdata bytes column and the Falcon-512 row of the 100 kB table below changed; every weight, blocks figure, ratio and binding limit is the same.
 
 **ajtowns' 100 kB per-transaction pqdata cap is not applied**, as in September (see that report for why it matters):
 
@@ -205,7 +207,7 @@ Same ten blocks, `pqweight aggregate --json --fee-rate 10` at every parameter se
 | ML-DSA-44 | 109 | 25.2% |
 | ML-DSA-65 | 139 | 26.7% |
 | ML-DSA-87 | 175 | 27.9% |
-| Falcon-512 | 38 | 16.7% |
+| Falcon-512 | 42 | 17.5% |
 | SLH-DSA-128s | 259 | 29.9% |
 | SLH-DSA-128f | 707 | 34.9% |
 

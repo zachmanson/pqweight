@@ -157,18 +157,18 @@ Every regime other than (a) is a hypothetical from public discussion, not a prop
 |---|---|---|---|---|
 | (a) Today | N + W | 10 × vsize | 0 | ⌊4,000,000 / weight⌋ |
 | (b) 1:6 | N + W − S + ⌈4S / 6⌉ | 10 × vsize | 0 | ⌊4,000,000 / weight⌋ |
-| (c) pqdata area | N + W − P | not defined | S | min(⌊4,000,000 / weight⌋, ⌊10,000,000 / S⌋) |
+| (c) pqdata area | N + W − P | not defined | P | min(⌊4,000,000 / weight⌋, ⌊10,000,000 / P⌋) |
 
 - vsize = ⌈weight / 4⌉ in every regime.
 - **(b)** is ajtowns' 1:6 example: each signature byte weighs 4/6 WU instead of 1. The signature's length prefix and the key stay at 1 WU. Rounded up once per transaction, not per input. The 32 WU per-input witness-style commitment of the example is left out (sipa's −8 vB offset).
-- **(c)** moves each signature item, its length prefix included, out of the witness into a separate pqdata area that does not count toward 4,000,000 WU. The witness keeps `[leaf, control block]`, so its item count stays 1 byte. pqdata bytes are the signatures alone. 10,000,000 bytes per block is ajtowns' sizing. No proposal prices pqdata, so there is no fee. ajtowns' 100 kB per-transaction pqdata cap is never reached (at most 2 × 17,088 = 34,176).
+- **(c)** moves each signature item, its length prefix included, out of the witness into a separate pqdata area that does not count toward 4,000,000 WU. The witness keeps `[leaf, control block]`, so its item count stays 1 byte. The pqdata area holds the items as they left, so pqdata bytes are P: each signature with its length prefix (the area's own encoding isn't specified anywhere; sipa's styled witness keeps the witness encoding, length prefixes included). 10,000,000 bytes per block is ajtowns' sizing. No proposal prices pqdata, so there is no fee. ajtowns' 100 kB per-transaction pqdata cap is never reached (at most 2 × (3 + 17,088) = 34,182).
 - **Ratio** = weight ÷ the baseline's weight (today), as hundredths rounded half up: ⌊(100 × weight + ⌊baseline / 2⌋) / baseline⌋.
 
 Every PQ signature exceeds tapscript's 520-byte stack element limit, so every row assumes a leaf version whose limits admit its sizes. SLH-DSA-128f (17,088) also exceeds the 6,000-byte limit of leaf version `0xC2`.
 
 ### Worked check
 
-ML-DSA-44, 1-in/1-out: N = 4 × (10 + 41 + 43) = 376. Leaf = 3 + 1,312 + 1 = 1,316. PQ input witness = 1 + 3 + 2,420 + 3 + 1,316 + 1 + 33 = 3,777, W = 3,779. (a) 4,155 WU, vsize 1,039, fee 10,390, ratio 9.36, 962 per block. (b) 4,155 − 2,420 + ⌈9,680 / 6⌉ = 1,735 + 1,614 = 3,349. (c) 4,155 − 2,423 = 1,732 WU, pqdata 2,420, min(2,309, 4,132) = 2,309 per block.
+ML-DSA-44, 1-in/1-out: N = 4 × (10 + 41 + 43) = 376. Leaf = 3 + 1,312 + 1 = 1,316. PQ input witness = 1 + 3 + 2,420 + 3 + 1,316 + 1 + 33 = 3,777, W = 3,779. (a) 4,155 WU, vsize 1,039, fee 10,390, ratio 9.36, 962 per block. (b) 4,155 − 2,420 + ⌈9,680 / 6⌉ = 1,735 + 1,614 = 3,349. (c) 4,155 − 2,423 = 1,732 WU, pqdata 2,423, min(2,309, 4,127) = 2,309 per block.
 
 ## Pricing regimes on migrated transactions
 
@@ -185,12 +185,12 @@ How `migrate` and `aggregate` price a real migrated transaction under each Prici
 
 - **(a)** weight = the migrated weight.
 - **(b)** weight = migrated weight − S + ⌈4S / 6⌉, rounded once per transaction.
-- **(c)** every signature item leaves its input's witness, which keeps its other items. Weight = migrated weight − P − whatever each input's item count loses by being re-encoded with fewer items (a compact size: nothing unless the count crosses 252, which no template here does in practice). pqdata bytes = S. No fee.
+- **(c)** every signature item leaves its input's witness, which keeps its other items. Weight = migrated weight − P − whatever each input's item count loses by being re-encoded with fewer items (a compact size: nothing unless the count crosses 252, which no template here does in practice). pqdata bytes = P. No fee.
 - vsize = ⌈weight / 4⌉ in every regime.
 
 `aggregate` sums each regime over the fully mapped transactions, as it sums the migrated total: vsize and fee per transaction, each rounded up on its own. Blocks needed = max(Σ weight / 4,000,000, Σ pqdata bytes / 10,000,000).
 
-Worked check, the `p2wsh-multisig` Fixture (2-of-3) at ML-DSA-44: migrated 9,129 WU, S = 4,840. (b) 9,129 − 4,840 + ⌈19,360 / 6⌉ = 4,289 + 3,227 = 7,516. (c) 9,129 − 2 × 2,423 = 4,283 WU (the item count goes 4 → 2, still 1 byte), pqdata 4,840.
+Worked check, the `p2wsh-multisig` Fixture (2-of-3) at ML-DSA-44: migrated 9,129 WU, S = 4,840. (b) 9,129 − 4,840 + ⌈19,360 / 6⌉ = 4,289 + 3,227 = 7,516. (c) 9,129 − 2 × 2,423 = 4,283 WU (the item count goes 4 → 2, still 1 byte), pqdata 2 × 2,423 = 4,846.
 
 ## Move layouts
 

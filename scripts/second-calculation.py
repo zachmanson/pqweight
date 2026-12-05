@@ -333,6 +333,8 @@ def regime_weights(migrated: dict, sig: bytes) -> dict:
     today = measure(migrated)["weight"]
     signature_count = sum(item == sig for tx_input in migrated["inputs"] for item in tx_input["witness"])
     signature_bytes = signature_count * len(sig)
+    # (c)'s pqdata area holds each signature item as it left the witness, length prefix included.
+    pqdata_bytes = signature_count * (len(compact_size(len(sig))) + len(sig))
     without_signatures = {
         **migrated,
         "inputs": [
@@ -347,7 +349,7 @@ def regime_weights(migrated: dict, sig: bytes) -> dict:
     weights = {
         "today": (today, 0),
         "one_to_six": (today - signature_bytes + ceil_div(4 * signature_bytes, 6), 0),
-        "pqdata_area": (pqdata_weight, signature_bytes),
+        "pqdata_area": (pqdata_weight, pqdata_bytes),
     }
     return {
         regime: {"weight": weight, "vsize": ceil_div(weight, 4), "pqdata_bytes": pqdata}
@@ -604,15 +606,17 @@ def table_rows() -> dict:
             today = measure(shape_transaction(inputs, outputs, [sig, leaf, control_block]))["weight"]
             signature_bytes = inputs * sig_size
             one_to_six = today - signature_bytes + ceil_div(4 * signature_bytes, 6)
-            # (c): the whole signature item leaves the witness.
+            # (c): the whole signature item leaves the witness and the pqdata area holds it,
+            # length prefix included.
             pqdata_weight = measure(shape_transaction(inputs, outputs, [leaf, control_block]))["weight"]
+            pqdata_bytes = inputs * (len(compact_size(sig_size)) + sig_size)
             rows[(inputs, outputs, signer)] = {
                 "signature_size": sig_size,
                 "key_push_size": key_size,
                 "baseline_weight": baseline,
                 "today": priced(today, True, 0),
                 "one_to_six": priced(one_to_six, True, 0),
-                "pqdata_area": priced(pqdata_weight, False, signature_bytes),
+                "pqdata_area": priced(pqdata_weight, False, pqdata_bytes),
             }
     return rows
 

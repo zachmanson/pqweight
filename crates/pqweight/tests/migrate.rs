@@ -2273,12 +2273,13 @@ fn one_input_spend_is_priced_under_each_regime() {
     // signature, whose witness item is 3 + 2,420 = 2,423 bytes.
     // (b) 4,069 - 2,420 + ceil(4 x 2,420 / 6) = 4,069 - 2,420 + 1,614 = 3,263.
     // (c) 4,069 - 2,423 = 1,646; the item count goes 2 -> 1, still 1 byte.
+    // The pqdata area holds the item, length prefix included: 2,423 bytes.
     assert_eq!(
         regime_weights(&load_fixture("p2wpkh")),
         vec![
             Some((4069, 1018, 0)),
             Some((3263, 816, 0)),
-            Some((1646, 412, 2420)),
+            Some((1646, 412, 2423)),
         ]
     );
 }
@@ -2288,13 +2289,14 @@ fn multisig_spend_counts_every_pq_signature_under_each_regime() {
     // 2-of-3 P2WSH multisig Fixture at ML-DSA-44: migrated weight 9,129 today,
     // two signatures, 4,840 bytes.
     // (b) 9,129 - 4,840 + ceil(4 x 4,840 / 6) = 9,129 - 4,840 + 3,227 = 7,516.
-    // (c) 9,129 - 2 x 2,423 = 4,283; the item count goes 4 -> 2.
+    // (c) 9,129 - 2 x 2,423 = 4,283; the item count goes 4 -> 2. pqdata
+    // 2 x 2,423 = 4,846.
     assert_eq!(
         regime_weights(&load_fixture("p2wsh-multisig")),
         vec![
             Some((9129, 2283, 0)),
             Some((7516, 1879, 0)),
-            Some((4283, 1071, 4840)),
+            Some((4283, 1071, 4846)),
         ]
     );
 }
@@ -2318,12 +2320,13 @@ fn contract_spend_counts_each_signature_it_swaps_under_each_regime() {
     // preimage on the stack, migrated weight 7,905 today, so S = 4,840.
     // (b) 7,905 - 4,840 + ceil(4 x 4,840 / 6) = 3,065 + 3,227 = 6,292.
     // (c) 7,905 - 2 x 2,423 = 3,059; the preimage stays in the witness.
+    // pqdata 2 x 2,423 = 4,846.
     assert_eq!(
         regime_weights(&load_fixture("p2wsh-contract-claim")),
         vec![
             Some((7905, 1977, 0)),
             Some((6292, 1573, 0)),
-            Some((3059, 765, 4840)),
+            Some((3059, 765, 4846)),
         ]
     );
 }

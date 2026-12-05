@@ -82,10 +82,11 @@ fn pqdata_moves_signatures_out_of_the_weight_limit_and_caps_blocks_by_pqdata_byt
     // in the 1:6 test. Each signature item (3 + 17,088) leaves the witness for
     // the pqdata area: per input the witness is item count 1, leaf 1 + (1 +
     // 32 + 1), control block 1 + 33 = 70 bytes.
-    // Weight 714 + 2 × 70 = 854; vsize 214 (213.5 rounded up). pqdata
-    // 2 × 17,088 = 34,176 bytes. Per block: 4,000,000 / 854 = 4,683 by weight,
-    // 10,000,000 / 34,176 = 292 by pqdata, so 292. No proposal prices pqdata,
-    // so there is no fee.
+    // Weight 714 + 2 × 70 = 854; vsize 214 (213.5 rounded up). The pqdata
+    // area holds the items as they left, length prefix included:
+    // 2 × (3 + 17,088) = 34,182 bytes. Per block: 4,000,000 / 854 = 4,683 by
+    // weight, 10,000,000 / 34,182 = 292 by pqdata, so 292. No proposal prices
+    // pqdata, so there is no fee.
     let pqdata = row(2, 2, "SLH-DSA-128f").cost(PricingRegime::PqdataArea);
 
     assert_eq!(
@@ -94,10 +95,22 @@ fn pqdata_moves_signatures_out_of_the_weight_limit_and_caps_blocks_by_pqdata_byt
             weight: 854,
             vsize: 214,
             fee: None,
-            pqdata_bytes: 34_176,
+            pqdata_bytes: 34_182,
             max_txs_per_block: 292,
         }
     );
+}
+
+#[test]
+fn pqdata_bytes_keep_each_signature_items_length_prefix() {
+    // SHRINCS stateless, 1-in/2-out: the 5,777-byte signature leaves the
+    // witness with its 3-byte length prefix, and neither disappears, so the
+    // pqdata area holds 5,780 bytes. 10,000,000 / 5,780 = 1,730 per block;
+    // counting the signature alone (5,777) would give 1,731.
+    let pqdata = row(1, 2, "SHRINCS stateless").cost(PricingRegime::PqdataArea);
+
+    assert_eq!(pqdata.pqdata_bytes, 5_780);
+    assert_eq!(pqdata.max_txs_per_block, 1_730);
 }
 
 #[test]

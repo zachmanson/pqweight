@@ -24,7 +24,7 @@ Spec: `../spec.md` ("Spend layout", "Pricing regimes", "Table"). Glossary: Prici
 Done 2026-12-04 (uncommitted at session end).
 
 - Baseline: the `p2tr-keypath` Fixture pays to a 22-byte P2WPKH output, so the 34-byte-output baseline is 444 WU, not 396. Decided: test asserts 444 = Oracle 396 + 4 × 12.
-- Regime (c): the whole signature item (signature plus its 3-byte length prefix) leaves the witness; pqdata bytes count the signature only. Decided this session, written in `migration-templates.md`.
+- Regime (c): the whole signature item (signature plus its 3-byte length prefix) leaves the witness; pqdata bytes count the signature only. Decided this session, written in `migration-templates.md`. **Reversed 2026-12-05:** the prefix was dropped from both counts; pqdata bytes now count the whole item (prefix + signature), since sipa's styled witness keeps the witness encoding. Only change in the table: SHRINCS stateless 1-in/2-out 1,731 → 1,730 per block.
 - SHRINCS: `SHRINCS/shrincs-bip` at `ab78e53e09736576adc53a76a0e6aa0efbc8b6b7` (2026-11-30). Stateful = 532 + 16k for k ≤ 8 (leaf index grows past k = 8); 548/612/5,777 reproduce from its formulas; 0xC2 leaf limit 6,000.
 - Library: `table()`, `TableRow::cost(PricingRegime)`, `RegimeCost`, `TABLE_FEE_RATE` (integer 10), `PQDATA_AREA_BYTES`. Reuses `MAX_BLOCK_WEIGHT`.
 - Ratio is weight ÷ baseline in hundredths, rounded half up (integer math, so the Python check reproduces it exactly). Under (c) it uses the non-pqdata weight.

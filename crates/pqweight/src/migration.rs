@@ -415,10 +415,10 @@ pub fn migrate(bytes: &[u8], parameter_set: ParameterSet) -> Result<Migration, P
                 if migrated_is_segwit {
                     let (signatures, items) = migrated_signatures(spend_type, input);
                     let signature = parameter_set.signature_size();
+                    let item = compact_size_len(signature) + signature;
                     pq_signatures.bytes += signatures * signature;
-                    pq_signatures.witness_bytes += signatures
-                        * (compact_size_len(signature) + signature)
-                        + compact_size_len(items)
+                    pq_signatures.item_bytes += signatures * item;
+                    pq_signatures.witness_bytes += signatures * item + compact_size_len(items)
                         - compact_size_len(items - signatures);
                 }
                 InputResult::Mapped {

@@ -927,10 +927,10 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
     // today, 1527 + 1527 = 3054 migrated. Input weights as in
     // aggregate_command_sorts_mapped_breakdown_rows_by_added_weight.
     // Regimes: each migrated transaction is 4069/1018 (a), 3263/816 (b),
-    // 1646/412 with 2420 pqdata bytes (c), hand-derived in the library's
+    // 1646/412 with 2423 pqdata bytes (c), hand-derived in the library's
     // migrate.rs. (b) fee 2 x 1224. Blocks needed is the exact
     // max(weight / 4,000,000, pqdata / 10,000,000): (a) 8138 / 4 M = 0.0020345,
-    // (b) 6526 / 4 M = 0.0016315, (c) max(3292 / 4 M, 4840 / 10 M) = 0.000823.
+    // (b) 6526 / 4 M = 0.0016315, (c) max(3292 / 4 M, 4846 / 10 M) = 0.000823.
     let errors = json
         .as_object_mut()
         .unwrap()
@@ -952,7 +952,7 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
                  "fee": 3054, "blocks_needed": 0.002_034_5},
                 {"regime": "one_to_six", "weight": 6526, "vsize": 1632, "pqdata_bytes": 0,
                  "fee": 2448, "blocks_needed": 0.001_631_5},
-                {"regime": "pqdata_area", "weight": 3292, "vsize": 824, "pqdata_bytes": 4840,
+                {"regime": "pqdata_area", "weight": 3292, "vsize": 824, "pqdata_bytes": 4846,
                  "fee": null, "blocks_needed": 0.000_823},
             ],
             "breakdown": [
@@ -1454,7 +1454,7 @@ fn migrate_command_json_prices_the_migrated_transaction_under_each_regime() {
         serde_json::json!({
             "today": {"weight": 9129, "vsize": 2283, "pqdata_bytes": 0},
             "one_to_six": {"weight": 7516, "vsize": 1879, "pqdata_bytes": 0},
-            "pqdata_area": {"weight": 4283, "vsize": 1071, "pqdata_bytes": 4840},
+            "pqdata_area": {"weight": 4283, "vsize": 1071, "pqdata_bytes": 4846},
         })
     );
     let unmapped: serde_json::Value = serde_json::from_str(&stdout(&unmapped)).expect("valid JSON");
@@ -1492,6 +1492,6 @@ fn aggregate_command_prints_a_row_per_pricing_regime() {
     );
     assert_eq!(
         row_after(&text, "(c) pqdata area"),
-        ["5,929", "1,483", "-", "7,260", "0.0"]
+        ["5,929", "1,483", "-", "7,269", "0.0"]
     );
 }

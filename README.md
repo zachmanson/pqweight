@@ -139,7 +139,7 @@ by pricing regime (fully mapped transactions only)
   regime                       WU  vsize  fee sat  pqdata bytes  blocks
   (a) today                21,374  5,346   26,730             0     0.0
   (b) 1:6 signature bytes  17,343  4,337   21,685             0     0.0
-  (c) pqdata area           9,259  2,316        -        12,100     0.0
+  (c) pqdata area           9,259  2,316        -        12,115     0.0
 (b) weighs each PQ signature byte at 4/6 WU (ajtowns' 1:6 example); (c) moves PQ signatures to a separate 10,000,000-byte pqdata area outside the 4,000,000 WU limit (ajtowns' sizing), which no proposal prices. Neither is a proposal. blocks = max(WU / 4,000,000, pqdata bytes / 10,000,000)
 by spend type (WU columns are Input weight; added = post-quantum - today)
   spend type                   inputs  % inputs  today WU  % today  post-quantum WU  added WU  % added

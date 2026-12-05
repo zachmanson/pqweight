@@ -327,8 +327,8 @@ fn a_mapped_breakdown_row_has_added_weight_and_an_unmapped_one_has_none() {
 fn regimes_sum_fully_mapped_transactions_each_rounded_and_priced_on_its_own() {
     // Per-transaction values are hand-derived in migrate.rs (ML-DSA-44):
     //            (a) WU / vB    (b) WU / vB    (c) WU / vB / pqdata
-    // P2WPKH     4,069 / 1,018  3,263 / 816    1,646 / 412 / 2,420
-    // multisig   9,129 / 2,283  7,516 / 1,879  4,283 / 1,071 / 4,840
+    // P2WPKH     4,069 / 1,018  3,263 / 816    1,646 / 412 / 2,423
+    // multisig   9,129 / 2,283  7,516 / 1,879  4,283 / 1,071 / 4,846
     // The annex spend is partially mapped, so no regime counts it.
     // Fees at 1.5 sat/vB, each rounded up per transaction:
     // (a) 1,527 + ceil(3,424.5) = 1,527 + 3,425 = 4,952
@@ -352,7 +352,7 @@ fn regimes_sum_fully_mapped_transactions_each_rounded_and_priced_on_its_own() {
         vec![
             (PricingRegime::Today, 13_198, 3_301, 0, Some(4_952)),
             (PricingRegime::OneToSix, 10_779, 2_695, 0, Some(4_043)),
-            (PricingRegime::PqdataArea, 5_929, 1_483, 7_260, None),
+            (PricingRegime::PqdataArea, 5_929, 1_483, 7_269, None),
         ]
     );
 }

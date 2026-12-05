@@ -56,8 +56,9 @@ pub enum PricingRegime {
     /// per transaction; length prefixes and keys stay at 1 WU. ajtowns'
     /// hypothetical 1:6 example, not a proposal.
     OneToSix,
-    /// (c) Each PQ signature item leaves the witness for a separate pqdata
-    /// area that does not count toward the 4,000,000 WU limit; keys stay in
+    /// (c) Each PQ signature item, length prefix included, leaves the witness
+    /// for a separate pqdata area that does not count toward the 4,000,000 WU
+    /// limit and holds the items as they left; keys stay in
     /// the witness. The area holds [`PQDATA_AREA_BYTES`] per block (ajtowns'
     /// sizing, not a proposal), and no proposal prices it, so there is no fee.
     PqdataArea,
@@ -138,6 +139,9 @@ pub struct RegimeWeight {
 pub(crate) struct PqSignatures {
     /// The PQ signatures' own bytes, summed over the transaction.
     pub(crate) bytes: u64,
+    /// The signature items as they sit in the pqdata area: each item's
+    /// length prefix and bytes.
+    pub(crate) item_bytes: u64,
     /// Witness bytes that leave when the signature items move out: each
     /// item's length prefix and bytes, plus however much shorter each input's
     /// item count gets.
@@ -158,7 +162,7 @@ pub(crate) fn regime_weight(
             weight - signatures.bytes + (4 * signatures.bytes).div_ceil(6),
             0,
         ),
-        PricingRegime::PqdataArea => (weight - signatures.witness_bytes, signatures.bytes),
+        PricingRegime::PqdataArea => (weight - signatures.witness_bytes, signatures.item_bytes),
     };
     RegimeWeight {
         weight,
@@ -179,6 +183,7 @@ impl TableRow {
         // The item count stays 1 byte: two items remain per input.
         let signatures = PqSignatures {
             bytes: inputs * self.signer.signature_size,
+            item_bytes: inputs * signature_item_size(self.signer),
             witness_bytes: inputs * signature_item_size(self.signer),
         };
         let RegimeWeight {
