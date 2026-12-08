@@ -2330,3 +2330,26 @@ fn contract_spend_counts_each_signature_it_swaps_under_each_regime() {
         ]
     );
 }
+
+#[test]
+fn added_weight_is_migrated_minus_today_for_a_mapped_input_and_none_for_an_unmapped_one() {
+    let grew = InputResult::Mapped {
+        spend_type: BaselineSpendType::P2wpkh,
+        baseline_weight: 270,
+        template_weight: 3_903,
+    };
+    // A template may in principle shrink an input, so the result is signed.
+    let shrank = InputResult::Mapped {
+        spend_type: BaselineSpendType::P2wpkh,
+        baseline_weight: 500,
+        template_weight: 400,
+    };
+    let unmapped = InputResult::Unmapped {
+        reason: UnmappedReason::P2pk,
+        baseline_weight: 452,
+    };
+
+    assert_eq!(grew.added_weight(), Some(3_633));
+    assert_eq!(shrank.added_weight(), Some(-100));
+    assert_eq!(unmapped.added_weight(), None);
+}

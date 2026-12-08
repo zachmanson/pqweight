@@ -16,16 +16,17 @@ Or run it without installing: `cargo run -p pqweight-cli -- <command> ...`
 
 ## Usage
 
-There are six commands. `weight`, `migrate` and `aggregate` take raw transactions as hex, either as an argument or on stdin (`aggregate --blocks` takes raw blocks instead); `split-blocks` takes raw blocks; `move-cost` reads a UTXO snapshot file; `table` takes no input.
+`pqweight <hex>` compares a transaction across every parameter set. There are also six commands. `weight`, `migrate` and `aggregate` take raw transactions as hex, either as an argument or on stdin (`aggregate --blocks` takes raw blocks instead); `split-blocks` takes raw blocks; `move-cost` reads a UTXO snapshot file; `table` takes no input.
 
 ```
+pqweight [--scheme <scheme>] [--fee-rate <rate>] [<hex>]
 pqweight weight [--json] [<hex>]
 pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [<hex>]
 pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]
 pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]
 pqweight move-cost [--json] <snapshot>
 pqweight split-blocks [<path>]
-pqweight table [--json]
+pqweight table [--markdown | --json]
 ```
 
 `<scheme>` is one of `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `falcon-512`, `slh-dsa-128s`, `slh-dsa-128f`. `<rate>` is in sat/vB and can be a decimal like `1.5`.
@@ -54,6 +55,26 @@ bitcoin-cli getrawtransaction <txid> | pqweight weight
 ```
 
 ### What a transaction would weigh with PQ signatures
+
+```sh
+$ pqweight --fee-rate 10 02000000000101...
+post-quantum weight by parameter set, under today's rules
+
+              weight (WU)  vsize (vB)  x today  fee (sat, 10 sat/vB)
+today                 436         109     1.0x                 1,090
+ml-dsa-44           4,069       1,018     9.3x                10,180
+ml-dsa-65           5,598       1,400    12.8x                14,000
+ml-dsa-87           7,556       1,889    17.3x                18,890
+falcon-512          1,900         475     4.4x                 4,750
+slh-dsa-128s        8,223       2,056    18.9x                20,560
+slh-dsa-128f       17,455       4,364    40.0x                43,640
+
+hypothetical pricing (1:6 discount, pqdata area): pqweight table
+```
+
+If an input has no PQ template, there's no total: you get which inputs are unmapped and why, then the added weight of the mapped inputs per parameter set, with no fee. `--scheme <scheme>` prints `migrate --scheme <scheme>`'s output instead. For JSON, use `migrate --json`.
+
+For one parameter set, per input:
 
 ```sh
 $ pqweight migrate --scheme ml-dsa-44 --fee-rate 10 02000000000101...
@@ -186,10 +207,11 @@ pqweight move-cost --json <snapshot> | jq '.total.above_dust'
 
 ### Weight and fee per PQ signer and pricing regime
 
-`table` prints, as markdown, what one typical transaction (1-in/1-out, 1-in/2-out, 2-in/2-out) weighs and costs when every input spends a depth-1 P2MR leaf with each PQ signer: the six parameter sets plus SHRINCS (stateful k=1 and k=5, stateless, sizes from its draft BIP). Each row is priced under three **Pricing regimes**: (a) today's segwit weight, (b) PQ signature bytes at 4/6 WU (a hypothetical example, not a proposal) and (c) signatures in a separate 10 MB pqdata area outside the weight limit. Columns: weight, vsize, fee at 10 sat/vB, ratio to the same shape spent by P2TR key-path today, and max transactions per block. Footnotes state every assumption; `--json` gives the same numbers. The byte layouts are in [docs/migration-templates.md](docs/migration-templates.md), "Transaction shape".
+`table` prints, in aligned columns, what one typical transaction (1-in/1-out, 1-in/2-out, 2-in/2-out) weighs and costs when every input spends a depth-1 P2MR leaf with each PQ signer: the six parameter sets plus SHRINCS (stateful k=1 and k=5, stateless, sizes from its draft BIP). Each row is priced under three **Pricing regimes**: (a) today's segwit weight, (b) PQ signature bytes at 4/6 WU (a hypothetical example, not a proposal) and (c) signatures in a separate 10 MB pqdata area outside the weight limit. Columns: weight, vsize, fee at 10 sat/vB, ratio to the same shape spent by P2TR key-path today, and max transactions per block. Footnotes state every assumption. `--markdown` prints the same tables as markdown, ready to paste into a post or issue; `--json` gives the same numbers. The byte layouts are in [docs/migration-templates.md](docs/migration-templates.md), "Transaction shape".
 
 ```
 pqweight table
+pqweight table --markdown > table.md
 pqweight table --json | jq '.rows[0]'
 ```
 

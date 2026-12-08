@@ -1359,14 +1359,7 @@ fn every_parameter_set_name_is_accepted_and_echoed_back() {
     let fx = p2wpkh_fixture();
     let stdin = format!("{}\n", fx.hex);
 
-    for scheme in [
-        "ml-dsa-44",
-        "ml-dsa-65",
-        "ml-dsa-87",
-        "falcon-512",
-        "slh-dsa-128s",
-        "slh-dsa-128f",
-    ] {
+    for scheme in SCHEMES {
         let output = run(&["aggregate", "--scheme", scheme, "--json"], Some(&stdin));
         assert!(output.status.success(), "{scheme}: {}", stderr(&output));
         let json: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("valid JSON");
@@ -1404,18 +1397,50 @@ fn table_json_has_every_shape_and_signer_under_all_three_regimes() {
 }
 
 #[test]
-fn table_markdown_lists_every_row_and_the_footnotes() {
+fn table_markdown_prints_the_markdown_table_unchanged() {
+    // Captured from `pqweight table` before aligned output became the default.
+    let golden = include_str!("fixtures/table.md");
+
+    let output = run(&["table", "--markdown"], None);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), golden);
+}
+
+#[test]
+fn table_command_prints_aligned_columns_with_every_row_and_the_footnotes() {
     let output = run(&["table"], None);
 
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
-    let table_rows = text
-        .lines()
-        .filter(|line| line.starts_with("| 1-in") || line.starts_with("| 2-in"));
+    // Footnote 3's `flag || pk` is the only `|` allowed: no table syntax.
+    assert!(
+        !text
+            .lines()
+            .any(|line| line.contains(" | ") || line.contains("|---")),
+        "markdown table syntax in:\n{text}"
+    );
+    assert!(!text.contains('#'), "markdown heading in:\n{text}");
+    // Each regime's table starts at its "(a)"/"(b)"/"(c)" heading line.
+    let sections: Vec<&str> = text.split("\n(").skip(1).collect();
+    assert_eq!(sections.len(), 3, "{text}");
+    let numbers = ["Weight (WU)", "vsize (vB)", "Ratio", "Max txs/block"];
+    for (section, extra) in sections.iter().zip([
+        &["Fee (sat)"][..],
+        &["Fee (sat)"],
+        &["pqdata (bytes)", "Fee"],
+    ]) {
+        let columns: Vec<&str> = numbers.iter().chain(extra).copied().collect();
+        assert_header_lines_up(section, "Shape", "1-in/1-out", &columns);
+        // Signer names are text, so they start under their header instead.
+        let header = section.lines().find(|l| l.contains("Signer")).unwrap();
+        let row = section.lines().find(|l| l.contains("ML-DSA-44")).unwrap();
+        assert_eq!(header.find("Signer"), row.find("ML-DSA-44"), "{section}");
+    }
+    let table_rows = text.lines().filter(|line| {
+        let line = line.trim_start();
+        line.starts_with("1-in") || line.starts_with("2-in")
+    });
     // 27 rows in each of the three regime tables.
     assert_eq!(table_rows.count(), 3 * 27, "{text}");
     for footnote in [
@@ -1494,4 +1519,187 @@ fn aggregate_command_prints_a_row_per_pricing_regime() {
         row_after(&text, "(c) pqdata area"),
         ["5,929", "1,483", "-", "7,269", "0.0"]
     );
+}
+
+/// Every Parameter set `--scheme` accepts.
+const SCHEMES: [&str; 6] = [
+    "ml-dsa-44",
+    "ml-dsa-65",
+    "ml-dsa-87",
+    "falcon-512",
+    "slh-dsa-128s",
+    "slh-dsa-128f",
+];
+
+/// A number as printed, with its thousands commas removed.
+fn number(cell: &str) -> u64 {
+    cell.replace(',', "")
+        .parse()
+        .unwrap_or_else(|_| panic!("not a number: {cell}"))
+}
+
+#[test]
+fn bare_hex_compares_every_parameter_set_with_the_numbers_migrate_reports() {
+    let fx = p2wpkh_fixture();
+
+    let output = run(&["--fee-rate", "10", &fx.hex], None);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    // Today's row: the Oracle's weight and vsize, fee 10 sat/vB x vsize.
+    let today = row_after(&text, "today");
+    assert_eq!(
+        (
+            number(today[0]),
+            number(today[1]),
+            today[2],
+            number(today[3])
+        ),
+        (fx.weight, fx.vsize, "1.0x", fx.vsize * 10),
+        "{text}"
+    );
+    for scheme in SCHEMES {
+        let json = run(
+            &[
+                "migrate",
+                "--scheme",
+                scheme,
+                "--fee-rate",
+                "10",
+                "--json",
+                &fx.hex,
+            ],
+            None,
+        );
+        let json: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+        let human = stdout(&run(&["migrate", "--scheme", scheme, &fx.hex], None));
+        // migrate's summary line: "<scheme>: 9.3x the weight".
+        let summary_ratio = human
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix(&format!("{scheme}: ")))
+            .and_then(|rest| rest.strip_suffix(" the weight"))
+            .unwrap_or_else(|| panic!("unexpected summary in:\n{human}"));
+
+        let row = row_after(&text, scheme);
+        assert_eq!(
+            (number(row[0]), number(row[1]), row[2], number(row[3])),
+            (
+                json["migrated"]["weight"].as_u64().unwrap(),
+                json["migrated"]["vsize"].as_u64().unwrap(),
+                summary_ratio,
+                json["fee"]["pq"].as_u64().unwrap(),
+            ),
+            "{scheme} in:\n{text}"
+        );
+    }
+    assert!(text.contains("pqweight table"), "{text}");
+}
+
+#[test]
+fn bare_hex_on_a_partially_mapped_transaction_prints_added_weight_of_the_mapped_inputs_only() {
+    let fx = fixture("bare-multisig");
+
+    // A fee rate is given, but a fee for part of a transaction means nothing.
+    let output = run(&["--fee-rate", "10", &fx.hex], None);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert_eq!(
+        text.lines().next(),
+        Some("no post-quantum total: 1 of 2 inputs unmapped (bare multisig)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("added weight of the 1 mapped input"),
+        "{text}"
+    );
+    assert!(!text.contains("sat"), "no fee column:\n{text}");
+    for scheme in SCHEMES {
+        let json = run(&["migrate", "--scheme", scheme, "--json", &fx.hex], None);
+        let json: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+        let added: u64 = json["inputs"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|input| input["status"] == "mapped")
+            .map(|input| {
+                input["template_weight"].as_u64().unwrap()
+                    - input["baseline_weight"].as_u64().unwrap()
+            })
+            .sum();
+
+        let row = row_after(&text, scheme);
+        assert_eq!(number(row[0]), added, "{scheme} in:\n{text}");
+    }
+}
+
+#[test]
+fn bare_hex_with_no_mapped_input_explains_why_and_prints_no_added_weight() {
+    let fx = fixture("p2pk");
+
+    let output = run(&[&fx.hex], None);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert_eq!(
+        text.lines().next(),
+        Some("no post-quantum total: 1 of 1 inputs unmapped (P2PK)"),
+        "{text}"
+    );
+    assert!(
+        text.contains("P2PK is unmapped: the output holds the raw ECDSA public key"),
+        "{text}"
+    );
+    assert!(!text.contains("added weight"), "nothing is mapped:\n{text}");
+}
+
+#[test]
+fn bare_hex_with_a_scheme_prints_exactly_what_migrate_prints() {
+    let fx = p2wpkh_fixture();
+
+    let front = run(
+        &["--scheme", "ml-dsa-44", "--fee-rate", "2.5", &fx.hex],
+        None,
+    );
+    let migrate = run(
+        &[
+            "migrate",
+            "--scheme",
+            "ml-dsa-44",
+            "--fee-rate",
+            "2.5",
+            &fx.hex,
+        ],
+        None,
+    );
+
+    assert!(front.status.success(), "{}", stderr(&front));
+    assert_eq!(stdout(&front), stdout(&migrate));
+}
+
+#[test]
+fn bare_hex_with_json_fails_and_points_to_migrate_json() {
+    let fx = p2wpkh_fixture();
+
+    let output = run(&["--json", &fx.hex], None);
+
+    assert!(!output.status.success());
+    assert!(stdout(&output).is_empty());
+    assert!(
+        stderr(&output).contains("migrate --json"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn bare_flags_with_no_hex_read_the_transaction_from_stdin() {
+    let fx = p2wpkh_fixture();
+
+    let from_stdin = run(&["--fee-rate", "10"], Some(&format!("{}\n", fx.hex)));
+    let from_argument = run(&["--fee-rate", "10", &fx.hex], None);
+
+    assert!(from_stdin.status.success(), "{}", stderr(&from_stdin));
+    assert_eq!(stdout(&from_stdin), stdout(&from_argument));
 }

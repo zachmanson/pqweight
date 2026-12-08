@@ -117,3 +117,11 @@ A transaction whose Input result is Mapped for every input. Only fully mapped tr
 
 **Partially mapped**:
 A transaction with at least one Unmapped input, including one where every input is Unmapped. Its baseline weight still counts; it never contributes to a migrated total.
+
+**Fetched transaction**:
+A raw transaction retrieved by txid from a block explorer rather than supplied as hex. Its non-witness bytes are checked by recomputing the txid; its witness is not covered by the txid, so the witness, and any Weight that depends on it, is taken on trust from the explorer.
+_Avoid_: Verified transaction, downloaded tx
+
+**Paid fee rate**:
+The fee a Fetched transaction actually paid divided by its vsize, as reported by the block explorer. The fee comes from the explorer's values for the spent outputs, which the txid check does not cover, so it is never verified.
+_Avoid_: Fee rate (alone, when this one is meant), actual fee

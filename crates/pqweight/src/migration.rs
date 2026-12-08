@@ -259,6 +259,22 @@ impl InputResult {
             } => baseline_weight,
         }
     }
+
+    /// The input's **Added weight**: its Input weight after migration minus
+    /// today. Signed, since a template may in principle shrink an input.
+    /// `None` for an Unmapped input, which has none. Weights never come near
+    /// 2^63, so the casts never wrap.
+    #[must_use]
+    pub fn added_weight(&self) -> Option<i64> {
+        match *self {
+            Self::Mapped {
+                baseline_weight,
+                template_weight,
+                ..
+            } => Some(template_weight.cast_signed() - baseline_weight.cast_signed()),
+            Self::Unmapped { .. } => None,
+        }
+    }
 }
 
 /// The outcome of migrating a transaction.

@@ -33,20 +33,21 @@ fn run(args: &[String]) -> Result<String, String> {
         Some("move-cost") => run_move_cost(&args[1..]),
         Some("split-blocks") => run_split_blocks(&args[1..]),
         Some("table") => run_table(&args[1..]),
-        _ => Err(USAGE.to_string()),
+        Some(_) => run_compare(args),
+        None => Err(USAGE.to_string()),
     }
 }
 
-const USAGE: &str = "usage: pqweight weight [--json] [<hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [<hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]\n       pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]\n       pqweight move-cost [--json] <snapshot>\n       pqweight split-blocks [<path>]\n       pqweight table [--json]";
+const USAGE: &str = "usage: pqweight [--scheme <scheme>] [--fee-rate <rate>] [<hex>]\n       pqweight weight [--json] [<hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [<hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]\n       pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]\n       pqweight move-cost [--json] <snapshot>\n       pqweight split-blocks [<path>]\n       pqweight table [--markdown | --json]";
 
 fn run_weight(args: &[String]) -> Result<String, String> {
     let json = args.iter().any(|arg| arg == "--json");
-    let positional: Vec<&String> = args.iter().filter(|arg| *arg != "--json").collect();
-    let hex = match positional.as_slice() {
-        [hex] => (*hex).clone(),
-        [] => read_stdin()?,
-        _ => return Err(USAGE.to_string()),
-    };
+    let positional: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|arg| *arg != "--json")
+        .collect();
+    let hex = hex_arg_or_stdin(&positional)?;
     let bytes = decode_hex(hex.trim())?;
     let result = pqweight::transaction_weight(&bytes).map_err(|err| err.to_string())?;
     if json {
@@ -61,10 +62,22 @@ fn run_weight(args: &[String]) -> Result<String, String> {
 
 /// Parses the `--scheme <scheme>` and `--fee-rate <rate>` flags `migrate` and
 /// `aggregate` share, returning the parsed values and the remaining
-/// (non-flag) arguments.
+/// (non-flag) arguments. `--scheme` is required.
 fn parse_scheme_and_fee_rate_args(
     args: &[String],
 ) -> Result<(ParameterSet, Option<FeeRate>, Vec<&str>), String> {
+    let (parameter_set, fee_rate, positional) = parse_optional_scheme_and_fee_rate_args(args)?;
+    let parameter_set = parameter_set.ok_or("--scheme is required")?;
+    Ok((parameter_set, fee_rate, positional))
+}
+
+/// `--scheme` if given, `--fee-rate` if given, and the remaining arguments.
+type OptionalSchemeArgs<'a> = (Option<ParameterSet>, Option<FeeRate>, Vec<&'a str>);
+
+/// [`parse_scheme_and_fee_rate_args`] with `--scheme` optional.
+fn parse_optional_scheme_and_fee_rate_args(
+    args: &[String],
+) -> Result<OptionalSchemeArgs<'_>, String> {
     let mut scheme = None;
     let mut fee_rate_arg = None;
     let mut positional = Vec::new();
@@ -80,8 +93,7 @@ fn parse_scheme_and_fee_rate_args(
             other => positional.push(other),
         }
     }
-    let scheme = scheme.ok_or("--scheme is required")?;
-    let parameter_set = parse_scheme(scheme)?;
+    let parameter_set = scheme.map(parse_scheme).transpose()?;
     let fee_rate = fee_rate_arg
         .map(|rate| {
             FeeRate::parse(rate).map_err(|err| format!("invalid fee rate {rate:?}: {err:?}"))
@@ -105,11 +117,7 @@ fn run_migrate(args: &[String]) -> Result<String, String> {
         return Ok(migrate_json_lines(&text, parameter_set, fee_rate));
     }
 
-    let hex = match positional.as_slice() {
-        [hex] => (*hex).to_string(),
-        [] => read_stdin()?,
-        _ => return Err(USAGE.to_string()),
-    };
+    let hex = hex_arg_or_stdin(&positional)?;
     let (baseline, migration) = migrate_one(&hex, parameter_set)?;
     if json {
         Ok(migrate_json(None, &baseline, &migration, fee_rate))
@@ -148,6 +156,152 @@ fn migrate_json_lines(
         .collect::<Vec<_>>()
         .join("\n")
 }
+
+/// `pqweight <hex>`: the transaction under every Parameter set, today's rules
+/// only. With `--scheme` it is exactly `migrate --scheme`. `--json` is an
+/// error, with or without `--scheme`: the comparison has no JSON shape.
+fn run_compare(args: &[String]) -> Result<String, String> {
+    if args.iter().any(|arg| arg == "--json") {
+        return Err(
+            "the comparison has no JSON form; use `pqweight migrate --json --scheme <scheme>`"
+                .to_string(),
+        );
+    }
+    let (parameter_set, fee_rate, positional) = parse_optional_scheme_and_fee_rate_args(args)?;
+    if parameter_set.is_some() {
+        return run_migrate(args);
+    }
+    let hex = hex_arg_or_stdin(&positional)?;
+    let bytes = decode_hex(hex.trim())?;
+    let baseline = pqweight::transaction_weight(&bytes).map_err(|err| err.to_string())?;
+    let migrations = PARAMETER_SETS
+        .into_iter()
+        .map(|parameter_set| {
+            pqweight::migrate(&bytes, parameter_set)
+                .map(|migration| (parameter_set, migration))
+                .map_err(|err| err.to_string())
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    // Which inputs are mapped doesn't depend on the Parameter set.
+    if migrations
+        .iter()
+        .all(|(_, migration)| migration.migrated.is_some())
+    {
+        Ok(compare_human(&baseline, &migrations, fee_rate))
+    } else {
+        Ok(compare_partial_human(&migrations))
+    }
+}
+
+/// A Partially mapped transaction: which inputs are unmapped and why, then the
+/// Added weight of the mapped inputs per Parameter set. No fee: a fee for part
+/// of a transaction means nothing.
+fn compare_partial_human(migrations: &[(ParameterSet, Migration)]) -> String {
+    let inputs = &migrations[0].1.inputs;
+    let unmapped = unmapped_reasons(&migrations[0].1);
+    let reasons: Vec<&str> = distinct(&unmapped)
+        .into_iter()
+        .map(unmapped_reason_name)
+        .collect();
+    let mut lines = vec![format!(
+        "no post-quantum total: {} of {} inputs unmapped ({})",
+        unmapped.len(),
+        inputs.len(),
+        reasons.join(", ")
+    )];
+    lines.extend(unmapped_notes(&unmapped));
+
+    let mapped = inputs.len() - unmapped.len();
+    if mapped == 0 {
+        return lines.join("\n");
+    }
+    lines.push(String::new());
+    lines.push(format!(
+        "added weight of the {mapped} mapped input{}",
+        if mapped == 1 { "" } else { "s" }
+    ));
+    let mut rows = vec![cells(&["", "added weight (WU)"])];
+    for (parameter_set, migration) in migrations {
+        rows.push(vec![
+            scheme_name(*parameter_set).to_string(),
+            grouped_signed(mapped_added_weight(migration)),
+        ]);
+    }
+    lines.extend(aligned(&rows, ""));
+    lines.join("\n")
+}
+
+/// The Added weight summed over a migration's Mapped inputs.
+fn mapped_added_weight(migration: &Migration) -> i64 {
+    migration
+        .inputs
+        .iter()
+        .filter_map(InputResult::added_weight)
+        .sum()
+}
+
+/// The Unmapped reason of every Unmapped input, in input order.
+fn unmapped_reasons(migration: &Migration) -> Vec<UnmappedReason> {
+    migration
+        .inputs
+        .iter()
+        .filter_map(|input| match input {
+            InputResult::Unmapped { reason, .. } => Some(*reason),
+            InputResult::Mapped { .. } => None,
+        })
+        .collect()
+}
+
+/// `items` without repeats, each kept where it first appears.
+fn distinct<T: Copy + PartialEq>(items: &[T]) -> Vec<T> {
+    let mut seen = Vec::new();
+    for item in items {
+        if !seen.contains(item) {
+            seen.push(*item);
+        }
+    }
+    seen
+}
+
+/// The comparison table: a today row, then one row per Parameter set.
+fn compare_human(
+    baseline: &TransactionWeight,
+    migrations: &[(ParameterSet, Migration)],
+    fee_rate: Option<FeeRate>,
+) -> String {
+    let mut header = cells(&["", "weight (WU)", "vsize (vB)", "x today"]);
+    if let Some(rate) = fee_rate {
+        header.push(format!("fee (sat, {rate} sat/vB)"));
+    }
+    let row = |label: &str, weight: &TransactionWeight| {
+        let mut row = vec![
+            label.to_string(),
+            grouped(weight.weight),
+            grouped(weight.vsize),
+            times(weight.weight, baseline.weight),
+        ];
+        if let Some(rate) = fee_rate {
+            row.push(grouped(fee(weight.vsize, rate)));
+        }
+        row
+    };
+    let mut rows = vec![header, row("today", baseline)];
+    for (parameter_set, migration) in migrations {
+        if let Some(total) = &migration.migrated {
+            rows.push(row(scheme_name(*parameter_set), total));
+        }
+    }
+    let mut lines = vec![
+        "post-quantum weight by parameter set, under today's rules".to_string(),
+        String::new(),
+    ];
+    lines.extend(aligned(&rows, ""));
+    lines.push(String::new());
+    lines.push(COMPARE_POINTER.to_string());
+    lines.join("\n")
+}
+
+const COMPARE_POINTER: &str = "hypothetical pricing (1:6 discount, pqdata area): pqweight table";
 
 /// One transaction's weight today and its migration.
 fn migrate_one(
@@ -230,7 +384,8 @@ fn run_move_cost(args: &[String]) -> Result<String, String> {
 
 fn run_table(args: &[String]) -> Result<String, String> {
     match args {
-        [] => Ok(table_markdown(&table())),
+        [] => Ok(table_aligned(&table())),
+        [flag] if flag == "--markdown" => Ok(table_markdown(&table())),
         [flag] if flag == "--json" => Ok(table_json(&table())),
         _ => Err(USAGE.to_string()),
     }
@@ -308,46 +463,77 @@ fn table_json(rows: &[TableRow]) -> String {
     )
 }
 
+const TABLE_TITLE: &str = "PQ weight and fee per transaction";
+
+const TABLE_INTRO: &str = "One typical payment per transaction shape, every input spent with one PQ signer [1][2][3]. Ratio is weight over the same shape spent by P2TR key-path today. Fee at 10 sat/vB. Max txs per block counts blocks of nothing but that transaction [6].";
+
+/// The column headings of a Pricing regime's table.
+fn table_header(regime: PricingRegime) -> Vec<String> {
+    let mut header = cells(&["Shape", "Signer", "Weight (WU)", "vsize (vB)"]);
+    // No proposal prices pqdata, so (c)'s fee has no unit.
+    if regime == PricingRegime::PqdataArea {
+        header.extend(cells(&["pqdata (bytes)", "Fee"]));
+    } else {
+        header.extend(cells(&["Fee (sat)"]));
+    }
+    header.extend(cells(&["Ratio", "Max txs/block"]));
+    header
+}
+
+/// One row's cells under a Pricing regime, matching `table_header`.
+fn table_cells(row: &TableRow, regime: PricingRegime) -> Vec<String> {
+    let cost = row.cost(regime);
+    let mut cells = vec![
+        shape_label(row),
+        row.signer.name.to_string(),
+        grouped(cost.weight),
+        grouped(cost.vsize),
+    ];
+    if regime == PricingRegime::PqdataArea {
+        cells.push(grouped(cost.pqdata_bytes));
+    }
+    cells.push(cost.fee.map_or("not defined".to_string(), grouped));
+    cells.push(format!("{}x", ratio(cost.weight, row.baseline_weight)));
+    cells.push(grouped(cost.max_txs_per_block));
+    cells
+}
+
 fn table_markdown(rows: &[TableRow]) -> String {
-    let mut out = String::from(
-        "# PQ weight and fee per transaction\n\nOne typical payment per transaction shape, every input spent with one PQ signer [1][2][3]. Ratio is weight over the same shape spent by P2TR key-path today. Fee at 10 sat/vB. Max txs per block counts blocks of nothing but that transaction [6].\n",
-    );
+    let mut out = format!("# {TABLE_TITLE}\n\n{TABLE_INTRO}\n");
     for (regime, _, heading) in REGIMES {
-        let pqdata = regime == PricingRegime::PqdataArea;
         let _ = write!(out, "\n## {heading}\n\n");
-        if pqdata {
-            out.push_str("| Shape | Signer | Weight (WU) | vsize (vB) | pqdata (bytes) | Fee | Ratio | Max txs/block |\n|---|---|---:|---:|---:|---|---:|---:|\n");
+        let _ = writeln!(out, "| {} |", table_header(regime).join(" | "));
+        if regime == PricingRegime::PqdataArea {
+            out.push_str("|---|---|---:|---:|---:|---|---:|---:|\n");
         } else {
-            out.push_str("| Shape | Signer | Weight (WU) | vsize (vB) | Fee (sat) | Ratio | Max txs/block |\n|---|---|---:|---:|---:|---:|---:|\n");
+            out.push_str("|---|---|---:|---:|---:|---:|---:|\n");
         }
         for row in rows {
-            let cost = row.cost(regime);
-            let fee = cost.fee.map_or("not defined".to_string(), grouped);
-            let pqdata_cell = if pqdata {
-                format!(" {} |", grouped(cost.pqdata_bytes))
-            } else {
-                String::new()
-            };
-            let _ = writeln!(
-                out,
-                "| {} | {} | {} | {} |{pqdata_cell} {fee} | {}x | {} |",
-                shape_label(row),
-                row.signer.name,
-                grouped(cost.weight),
-                grouped(cost.vsize),
-                ratio(cost.weight, row.baseline_weight),
-                grouped(cost.max_txs_per_block),
-            );
+            let _ = writeln!(out, "| {} |", table_cells(row, regime).join(" | "));
         }
     }
-    out.push_str(TABLE_FOOTNOTES);
+    let _ = write!(out, "\n## Notes\n\n{TABLE_NOTES}");
     out
 }
 
-const TABLE_FOOTNOTES: &str = "
-## Notes
+/// `table_markdown`'s content as plain text with columns lined up for a
+/// terminal: the same headings and notes, no markdown syntax.
+fn table_aligned(rows: &[TableRow]) -> String {
+    let mut out = format!("{TABLE_TITLE}\n\n{TABLE_INTRO}\n");
+    for (regime, _, heading) in REGIMES {
+        let _ = write!(out, "\n{heading}\n\n");
+        let mut cells = vec![table_header(regime)];
+        cells.extend(rows.iter().map(|row| table_cells(row, regime)));
+        // Shape and Signer are text; the rest are numbers.
+        for line in aligned_left(&cells, "  ", 2) {
+            let _ = writeln!(out, "{line}");
+        }
+    }
+    let _ = write!(out, "\nNotes\n\n{TABLE_NOTES}");
+    out
+}
 
-1. Every input spends a depth-1 P2MR leaf: witness `[sig, <push key> OP_CHECKSIG, control block]`, control block 33 bytes (control byte plus one 32-byte sibling). BIP 360 0.12.0 made depth-zero script trees anyone-can-spend, so depth 1 is the cheapest valid spend. Every output is a 34-byte scriptPubKey. The P2TR key-path baseline spends a 64-byte Schnorr signature: 444 WU at 1-in/1-out.
+const TABLE_NOTES: &str = "1. Every input spends a depth-1 P2MR leaf: witness `[sig, <push key> OP_CHECKSIG, control block]`, control block 33 bytes (control byte plus one 32-byte sibling). BIP 360 0.12.0 made depth-zero script trees anyone-can-spend, so depth 1 is the cheapest valid spend. Every output is a 34-byte scriptPubKey. The P2TR key-path baseline spends a 64-byte Schnorr signature: 444 WU at 1-in/1-out.
 2. Every PQ signature here, and the ML-DSA and Falcon public keys (897 to 2,592 bytes), exceed tapscript's 520-byte stack element limit; the SLH-DSA and SHRINCS keys do not. Every row assumes a leaf version whose limits admit its sizes. SLH-DSA-128f (17,088 bytes) also exceeds the 6,000-byte limit of the SHRINCS leaf version 0xC2, so it fits no PQ leaf spec that exists.
 3. Sizes: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2, Falcon-512 at its padded 666-byte signature. SHRINCS from the draft BIP `SHRINCS/shrincs-bip` at commit ab78e53 (2026-11-30): public key 48 bytes pushed as `flag || pk` (49) in a 0xC2 leaf, stateful signature 548 at k=1 and 612 at k=5, stateless 5,777. The k rows are the k-th signature of an unbalanced tree (UXMSS), where the k-th signature sits at depth k. A balanced tree (BXMSS) signs at a fixed depth instead: 693 bytes at depth 10 (1,024 signatures). The other signers push the plain key: no BIP defines a flag byte for them.
 4. (b) is ajtowns' hypothetical 1:6 example, not a proposal. Signature bytes weigh 4/6 WU, their length prefixes and the keys 1 WU, rounded up once per transaction. The 32 WU per-input witness-style commitment of that example is left out, per sipa's -8 vB offset.
@@ -771,12 +957,15 @@ fn aggregate_human(result: &AggregateResult, blocks: bool) -> String {
     if blocks {
         lines.extend(blocks_table(&result.blocks));
     }
-    lines.extend(unmapped_notes(result.breakdown.iter().filter_map(
-        |row| match row.kind {
+    let reasons: Vec<UnmappedReason> = result
+        .breakdown
+        .iter()
+        .filter_map(|row| match row.kind {
             BreakdownKind::Unmapped(reason) => Some(reason),
             BreakdownKind::Mapped(_) => None,
-        },
-    )));
+        })
+        .collect();
+    lines.extend(unmapped_notes(&reasons));
     if !result.errors.is_empty() {
         lines.push("errors:".to_string());
         for error in &result.errors {
@@ -924,6 +1113,11 @@ fn exposure_table(exposure: &[ExposureRow]) -> Vec<String> {
 /// cell: the first column left-aligned, the rest (numbers) right-aligned.
 /// The first row is normally the header.
 fn aligned(rows: &[Vec<String>], indent: &str) -> Vec<String> {
+    aligned_left(rows, indent, 1)
+}
+
+/// `aligned`, with the first `text_columns` columns left-aligned.
+fn aligned_left(rows: &[Vec<String>], indent: &str, text_columns: usize) -> Vec<String> {
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
     let widths: Vec<usize> = (0..columns)
         .map(|column| {
@@ -940,6 +1134,8 @@ fn aligned(rows: &[Vec<String>], indent: &str) -> Vec<String> {
             for (column, (cell, width)) in row.iter().zip(&widths).enumerate() {
                 if column == 0 {
                     let _ = write!(line, "{cell:width$}");
+                } else if column < text_columns {
+                    let _ = write!(line, "  {cell:width$}");
                 } else {
                     let _ = write!(line, "  {cell:>width$}");
                 }
@@ -1132,25 +1328,14 @@ fn migrate_human(
     for assumption in &migration.assumptions {
         lines.push(format!("  - {assumption}"));
     }
-    lines.extend(unmapped_notes(migration.inputs.iter().filter_map(
-        |input| match input {
-            InputResult::Unmapped { reason, .. } => Some(*reason),
-            InputResult::Mapped { .. } => None,
-        },
-    )));
+    lines.extend(unmapped_notes(&unmapped_reasons(migration)));
     lines.join("\n")
 }
 
 /// A `notes` section explaining each distinct Unmapped reason in `reasons`
 /// that has an explanation, or nothing when none do.
-fn unmapped_notes(reasons: impl Iterator<Item = UnmappedReason>) -> Vec<String> {
-    let mut seen = Vec::new();
-    for reason in reasons {
-        if !seen.contains(&reason) {
-            seen.push(reason);
-        }
-    }
-    let notes: Vec<String> = seen
+fn unmapped_notes(reasons: &[UnmappedReason]) -> Vec<String> {
+    let notes: Vec<String> = distinct(reasons)
         .into_iter()
         .filter_map(|reason| {
             unmapped_note(reason)
@@ -1373,6 +1558,15 @@ fn weight_json(weight: &TransactionWeight) -> String {
         r#"{{"weight":{},"vsize":{},"stripped_size":{},"total_size":{}}}"#,
         weight.weight, weight.vsize, weight.stripped_size, weight.total_size
     )
+}
+
+/// The one positional argument as transaction hex, or stdin if there is none.
+fn hex_arg_or_stdin(positional: &[&str]) -> Result<String, String> {
+    match positional {
+        [hex] => Ok((*hex).to_string()),
+        [] => read_stdin(),
+        _ => Err(USAGE.to_string()),
+    }
 }
 
 /// The text of the file at the one positional argument, or of stdin if there
