@@ -8,6 +8,9 @@
 /// The API used when neither `--api` nor `PQWEIGHT_API` names one.
 pub const DEFAULT_API: &str = "https://mempool.space/api";
 
+/// All the bitcoin there will ever be, in satoshis: no fee can be more.
+const MAX_MONEY: u64 = 21_000_000 * 100_000_000;
+
 /// How long one request may take, connecting included.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
@@ -17,7 +20,8 @@ pub struct Fetched {
     pub bytes: Vec<u8>,
     /// The API base URL it came from, as given.
     pub api: String,
-    /// The fee the explorer says it paid, in satoshis. Never verified.
+    /// The fee the explorer says it paid, in satoshis. Checked only to be at
+    /// most [`MAX_MONEY`]; otherwise taken on trust.
     pub fee: u64,
 }
 
@@ -65,6 +69,11 @@ pub fn fetch(txid: &str, api: &str) -> Result<Fetched, String> {
             .ok_or_else(|| format!("{api} reported no {name} for {txid}"))
     };
     let fee = field("fee")?;
+    if fee > MAX_MONEY {
+        return Err(format!(
+            "{api} reports an impossible fee for {txid}: {fee} sat is more than all bitcoin"
+        ));
+    }
     let reported_weight = field("weight")?;
     let weight = pqweight::transaction_weight(&bytes)
         .map_err(|err| err.to_string())?
@@ -91,7 +100,10 @@ fn get(api: &str, path: &str, txid: &str) -> Result<String, String> {
         .build()
         .into();
     let mut response = agent.get(&url).call().map_err(|err| match err {
-        ureq::Error::StatusCode(404) => format!("transaction {txid} not found at {api}"),
+        // A base URL that isn't an API base (missing its `/api`) 404s too.
+        ureq::Error::StatusCode(404) => {
+            format!("transaction {txid} not found at {api} (is {api} a mempool/esplora API base?)")
+        }
         ureq::Error::StatusCode(status) => format!("{api} answered HTTP {status} for {url}"),
         other => format!("could not reach {api}: {other}"),
     })?;

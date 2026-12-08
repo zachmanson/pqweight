@@ -282,6 +282,11 @@ fn a_txid_the_explorer_does_not_have_is_reported_as_not_found() {
 
     let err = one_line_error(&output, "not found");
     assert!(err.contains(&txid) && err.contains(&stub.url), "{err}");
+    // A base URL missing its `/api` 404s too, so the error says to check it.
+    assert!(
+        err.contains(&format!("is {} a mempool/esplora API base?", stub.url)),
+        "{err}"
+    );
 }
 
 #[test]
@@ -391,4 +396,40 @@ fn a_trailing_slash_on_the_api_url_is_dropped() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     assert!(stdout(&output).ends_with(&format!("{}\n", source_line(&stub.url))));
+}
+
+#[test]
+fn an_explorer_that_reports_more_than_all_bitcoin_as_the_fee_is_rejected() {
+    // 21 million BTC is 2,100,000,000,000,000 sat; one more can't be a fee.
+    // u64::MAX once overflowed the fee rate and panicked.
+    let hex = fixture_hex("p2wpkh");
+    let txid = txid_of(&hex);
+    for fee in [2_100_000_000_000_001, u64::MAX] {
+        let stub = Stub::explorer(&txid, &hex, fee, weight_of(&hex));
+
+        let output = run(&["--api", &stub.url, &txid], None);
+
+        let err = one_line_error(&output, "reports an impossible fee");
+        assert!(err.contains(&stub.url), "{err}");
+    }
+}
+
+#[test]
+fn an_explorer_that_reports_all_bitcoin_as_the_fee_is_accepted() {
+    let hex = fixture_hex("p2wpkh");
+    let txid = txid_of(&hex);
+    let stub = Stub::explorer(&txid, &hex, 2_100_000_000_000_000, weight_of(&hex));
+
+    let output = run(&["--api", &stub.url, &txid], None);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+}
+
+#[test]
+fn an_empty_api_flag_is_an_error() {
+    let txid = txid_of(&fixture_hex("p2wpkh"));
+
+    let output = run(&["weight", "--api", "", &txid], None);
+
+    one_line_error(&output, "--api needs a value");
 }

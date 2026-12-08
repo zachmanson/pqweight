@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # CLI usability for people with a txid
 

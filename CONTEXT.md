@@ -123,5 +123,5 @@ A raw transaction retrieved by txid from a block explorer rather than supplied a
 _Avoid_: Verified transaction, downloaded tx
 
 **Paid fee rate**:
-The fee a Fetched transaction actually paid divided by its vsize, as reported by the block explorer. The fee comes from the explorer's values for the spent outputs, which the txid check does not cover, so it is never verified.
+The fee a Fetched transaction actually paid divided by its vsize, as reported by the block explorer. The fee comes from the explorer's values for the spent outputs, which the txid check does not cover, so it is never verified. The only check is a bound: a fee over 21 million BTC is rejected as impossible.
 _Avoid_: Fee rate (alone, when this one is meant), actual fee

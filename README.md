@@ -16,7 +16,15 @@ Or run it without installing: `cargo run -p pqweight-cli -- <command> ...`
 
 ## Usage
 
-`pqweight <txid-or-hex>` compares a transaction across every parameter set. There are also six commands. `weight` and `migrate` take one transaction as a txid or raw hex (see [By txid](#by-txid)); `aggregate` and `migrate --json-lines` take raw transactions as hex only, either as an argument or on stdin (`aggregate --blocks` takes raw blocks instead); `split-blocks` takes raw blocks; `move-cost` reads a UTXO snapshot file; `table` takes no input.
+Give it a txid:
+
+```sh
+pqweight <txid>
+```
+
+It fetches the transaction and shows how its weight, vsize and fee would change under every parameter set, priced at the fee rate it paid (an example is under [What a transaction would weigh with PQ signatures](#what-a-transaction-would-weigh-with-pq-signatures)). Fetching reveals the txid to the API server; see [By txid](#by-txid) to use your own. Raw hex works too: `pqweight <hex>`, or `pqweight - < tx.hex` to read it from stdin (`Get-Content tx.hex | pqweight -` in PowerShell). `pqweight` alone, `--help` or `-h` prints the help.
+
+There are also six commands. `weight` and `migrate` take one transaction as a txid or raw hex (see [By txid](#by-txid)); `aggregate` and `migrate --json-lines` take raw transactions as hex only, either as an argument or on stdin (`aggregate --blocks` takes raw blocks instead); `split-blocks` takes raw blocks; `move-cost` reads a UTXO snapshot file; `table` takes no input.
 
 ```
 pqweight [--scheme <scheme>] [--fee-rate <rate>] [--api <url>] [<txid-or-hex>]

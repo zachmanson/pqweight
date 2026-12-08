@@ -15,6 +15,17 @@ use pqweight::{
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        None => {
+            println!("{}", help());
+            return ExitCode::FAILURE;
+        }
+        Some("--help" | "-h") => {
+            println!("{}", help());
+            return ExitCode::SUCCESS;
+        }
+        Some(_) => {}
+    }
     match run(&args) {
         Ok(output) => {
             println!("{output}");
@@ -27,6 +38,16 @@ fn main() -> ExitCode {
     }
 }
 
+/// The commands [`run`] dispatches on, besides the comparison.
+const COMMANDS: [&str; 6] = [
+    "weight",
+    "migrate",
+    "aggregate",
+    "move-cost",
+    "split-blocks",
+    "table",
+];
+
 fn run(args: &[String]) -> Result<String, String> {
     match args.first().map(String::as_str) {
         Some("weight") => run_weight(&args[1..]),
@@ -36,8 +57,27 @@ fn run(args: &[String]) -> Result<String, String> {
         Some("split-blocks") => run_split_blocks(&args[1..]),
         Some("table") => run_table(&args[1..]),
         Some(_) => run_compare(args),
+        // `main` prints the help for no arguments.
         None => Err(USAGE.to_string()),
     }
+}
+
+/// What `pqweight` with no arguments, `--help` or `-h` prints: what it does,
+/// the front door first, every command, and what fetching reveals.
+fn help() -> String {
+    format!(
+        "pqweight shows how much heavier and pricier a Bitcoin transaction would be with post-quantum signatures.
+
+  pqweight <txid>        fetch a transaction and compare every parameter set
+  pqweight <hex>         the same for a raw transaction in hex
+  pqweight - < tx.hex    the same, reading the hex from stdin
+                         (PowerShell: Get-Content tx.hex | pqweight -)
+
+{USAGE}
+
+Fetching by txid reveals the txid to the API server ({}). Use --api <url> or PQWEIGHT_API to use your own.",
+        fetch::DEFAULT_API
+    )
 }
 
 const USAGE: &str = "usage: pqweight [--scheme <scheme>] [--fee-rate <rate>] [--api <url>] [<txid-or-hex>]\n       pqweight weight [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]\n       pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]\n       pqweight move-cost [--json] <snapshot>\n       pqweight split-blocks [<path>]\n       pqweight table [--markdown | --json]";
@@ -129,7 +169,8 @@ fn take_api_arg(args: &[String]) -> Result<(Option<String>, Vec<String>), String
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         if arg == "--api" {
-            api = Some(iter.next().ok_or("--api needs a value")?.clone());
+            let value = iter.next().filter(|value| !value.is_empty());
+            api = Some(value.ok_or("--api needs a value")?.clone());
         } else {
             rest.push(arg.clone());
         }
@@ -242,14 +283,23 @@ fn migrate_json_lines(
 /// exactly `migrate --scheme` (so no Paid fee rate default). `--json` is an
 /// error, with or without `--scheme`: the comparison has no JSON shape.
 fn run_compare(args: &[String]) -> Result<String, String> {
-    if args.iter().any(|arg| arg == "--json") {
+    let (api, own_args) = take_api_arg(args)?;
+    let (parameter_set, fee_rate, positional) = parse_optional_scheme_and_fee_rate_args(&own_args)?;
+    // A mistyped command first, so `wieght --json` says what went wrong.
+    if let Some(word) = positional.first().filter(|arg| is_command_like(arg)) {
+        if COMMANDS.contains(word) {
+            return Err(format!(
+                "put flags after the command name, not before it\n{USAGE}"
+            ));
+        }
+        return Err(format!("unknown command {word}\n{USAGE}"));
+    }
+    if positional.contains(&"--json") {
         return Err(
             "the comparison has no JSON form; use `pqweight migrate --json --scheme <scheme>`"
                 .to_string(),
         );
     }
-    let (api, own_args) = take_api_arg(args)?;
-    let (parameter_set, fee_rate, positional) = parse_optional_scheme_and_fee_rate_args(&own_args)?;
     if parameter_set.is_some() {
         return run_migrate(args);
     }
@@ -288,6 +338,18 @@ fn run_compare(args: &[String]) -> Result<String, String> {
         let output = compare_partial_human(&migrations);
         Ok(with_source(output, input.fetched.as_ref(), false, false))
     }
+}
+
+/// Whether `arg`, where `pqweight <txid-or-hex>` expects one, is a word: a
+/// letter, then letters, digits, `_` or `-`, and not all hex digits. Hex has
+/// no `_` or `-` and no letter past `f`, so such a word is a mistyped command
+/// (or a Parameter set missing its `--scheme`), not transaction hex.
+fn is_command_like(arg: &str) -> bool {
+    arg.starts_with(|c: char| c.is_ascii_alphabetic())
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && !arg.chars().all(|c| c.is_ascii_hexdigit())
 }
 
 /// What the comparison's fee column prices each row at.
@@ -500,7 +562,12 @@ fn run_split_blocks(args: &[String]) -> Result<String, String> {
 
 fn run_move_cost(args: &[String]) -> Result<String, String> {
     let json = args.iter().any(|arg| arg == "--json");
-    let positional: Vec<&String> = args.iter().filter(|arg| *arg != "--json").collect();
+    let positional: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|arg| *arg != "--json")
+        .collect();
+    reject_unknown_flags(&positional)?;
     let [path] = positional.as_slice() else {
         return Err(USAGE.to_string());
     };
@@ -523,7 +590,11 @@ fn run_table(args: &[String]) -> Result<String, String> {
         [] => Ok(table_aligned(&table())),
         [flag] if flag == "--markdown" => Ok(table_markdown(&table())),
         [flag] if flag == "--json" => Ok(table_json(&table())),
-        _ => Err(USAGE.to_string()),
+        _ => {
+            let args: Vec<&str> = args.iter().map(String::as_str).collect();
+            reject_unknown_flags(&args)?;
+            Err(USAGE.to_string())
+        }
     }
 }
 
@@ -1696,24 +1767,41 @@ fn weight_json(weight: &TransactionWeight) -> String {
     )
 }
 
-/// The one positional argument as transaction hex, or stdin if there is none.
+/// The one positional argument as transaction hex, or stdin if there is none
+/// or it is `-`.
 fn hex_arg_or_stdin(positional: &[&str]) -> Result<String, String> {
+    reject_unknown_flags(positional)?;
     match positional {
+        [] | ["-"] => read_stdin(),
         [hex] => Ok((*hex).to_string()),
-        [] => read_stdin(),
         _ => Err(USAGE.to_string()),
     }
 }
 
 /// The text of the file at the one positional argument, or of stdin if there
-/// is none. With `--json-lines` a lone argument is always read as the path.
+/// is none or it is `-`. With `--json-lines` a lone argument is always read as the path.
 fn read_path_or_stdin(positional: &[&str]) -> Result<String, String> {
+    reject_unknown_flags(positional)?;
     match positional {
+        [] | ["-"] => read_stdin(),
         [path] => std::fs::read_to_string(path)
             .map(without_bom)
             .map_err(|err| format!("could not read {path}: {err}")),
-        [] => read_stdin(),
         _ => Err(USAGE.to_string()),
+    }
+}
+
+/// An error naming the first of `positional` that looks like a flag, `-`
+/// (stdin) aside. Commands take their known flags out first, so what is left
+/// that starts with `-` is a mistyped or unknown flag, not a transaction or a
+/// path.
+fn reject_unknown_flags(positional: &[&str]) -> Result<(), String> {
+    match positional
+        .iter()
+        .find(|arg| arg.starts_with('-') && **arg != "-")
+    {
+        Some(flag) => Err(format!("unknown flag {flag}\n{USAGE}")),
+        None => Ok(()),
     }
 }
 
@@ -1769,7 +1857,18 @@ fn decode_hex(hex: &str) -> Result<Vec<u8>, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{grouped, limit_multiple, limit_multiple_label, ratio, times};
+    use super::{grouped, is_command_like, limit_multiple, limit_multiple_label, ratio, times};
+
+    #[test]
+    fn command_like_words_are_told_apart_from_hex_and_txids() {
+        for word in ["wieght", "move_cost", "migrate2", "ml-dsa-44", "abcdefg0"] {
+            assert!(is_command_like(word), "{word}");
+        }
+        let txid = "a1075db55d416d3ca199f55b6084e2115b9345e16c5cf302fc80e9d5fbf5d48d";
+        for not_word in ["face", "0200000001", txid, "-", "--json", ""] {
+            assert!(!is_command_like(not_word), "{not_word}");
+        }
+    }
 
     #[test]
     fn ratio_gives_hundredths_rounded_half_up() {

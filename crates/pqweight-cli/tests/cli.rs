@@ -1703,3 +1703,149 @@ fn bare_flags_with_no_hex_read_the_transaction_from_stdin() {
     assert!(from_stdin.status.success(), "{}", stderr(&from_stdin));
     assert_eq!(stdout(&from_stdin), stdout(&from_argument));
 }
+
+#[test]
+fn no_arguments_prints_the_help_on_stdout_and_fails() {
+    let output = run(&[], None);
+
+    assert!(!output.status.success());
+    let text = stdout(&output);
+    assert!(text.contains("pqweight <txid>"), "{text}");
+    assert!(text.contains("pqweight table"), "{text}");
+    assert!(stderr(&output).is_empty(), "{}", stderr(&output));
+}
+
+#[test]
+fn help_flags_print_the_same_help_as_no_arguments_and_succeed() {
+    let no_arguments = stdout(&run(&[], None));
+
+    for flag in ["--help", "-h"] {
+        let output = run(&[flag], None);
+
+        assert!(output.status.success(), "{flag}: {}", stderr(&output));
+        assert_eq!(stdout(&output), no_arguments, "{flag}");
+    }
+}
+
+#[test]
+fn a_dash_reads_the_transaction_from_stdin() {
+    let fx = p2wpkh_fixture();
+
+    let from_stdin = run(&["-"], Some(&format!("{}\n", fx.hex)));
+    let from_argument = run(&[&fx.hex], None);
+
+    assert!(from_stdin.status.success(), "{}", stderr(&from_stdin));
+    assert_eq!(stdout(&from_stdin), stdout(&from_argument));
+}
+
+#[test]
+fn an_unknown_flag_fails_with_its_name_and_the_usage() {
+    let fx = p2wpkh_fixture();
+    let cases: [(&[&str], &str); 6] = [
+        (&["--json-lines"], "--json-lines"),
+        (&["weight", "--jsn", &fx.hex], "--jsn"),
+        (&["migrate", "--scheme", "ml-dsa-44", "--jsn"], "--jsn"),
+        (
+            &["aggregate", "--scheme", "ml-dsa-44", "--blcoks"],
+            "--blcoks",
+        ),
+        (&["move-cost", "--jsn"], "--jsn"),
+        (&["table", "--jsn"], "--jsn"),
+    ];
+
+    for (args, flag) in cases {
+        let output = run(args, Some(&fx.hex));
+
+        assert!(!output.status.success(), "{args:?}");
+        let text = stderr(&output);
+        assert!(
+            text.contains(&format!("unknown flag {flag}")),
+            "{args:?}: {text}"
+        );
+        assert!(text.contains("usage:"), "{args:?}: {text}");
+    }
+}
+
+#[test]
+fn an_unknown_command_fails_with_its_name_and_the_usage() {
+    let fx = p2wpkh_fixture();
+    let cases: [(&[&str], &str); 7] = [
+        (&["wieght"], "wieght"),
+        (&["wieght", &fx.hex], "wieght"),
+        (&["wieght", "--json"], "wieght"),
+        (&["--fee-rate", "10", "tabel"], "tabel"),
+        (&["move_cost"], "move_cost"),
+        (&["migrate2"], "migrate2"),
+        // A Parameter set without `--scheme` in front of it.
+        (&["ml-dsa-44", &fx.hex], "ml-dsa-44"),
+    ];
+
+    for (args, command) in cases {
+        let output = run(args, None);
+
+        assert!(!output.status.success(), "{args:?}");
+        let text = stderr(&output);
+        assert!(
+            text.contains(&format!("unknown command {command}")),
+            "{args:?}: {text}"
+        );
+        assert!(text.contains("usage:"), "{args:?}: {text}");
+    }
+}
+
+#[test]
+fn a_bad_hex_argument_still_says_where_the_hex_is_invalid() {
+    // Digits make it hex that went wrong, not a command name.
+    let output = run(&["0200zz00"], None);
+
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("invalid hex at position 4"),
+        "{}",
+        stderr(&output)
+    );
+
+    // A word made only of hex digits is read as hex too, not as a command.
+    let output = run(&["face"], None);
+
+    assert!(!output.status.success());
+    let text = stderr(&output);
+    assert!(!text.contains("unknown command"), "{text}");
+}
+
+#[test]
+fn a_dash_reads_stdin_for_commands_that_take_a_path() {
+    let lines = format!("{}\n", p2wpkh_fixture().hex);
+
+    let from_dash = run(&["aggregate", "--scheme", "ml-dsa-44", "-"], Some(&lines));
+    let from_nothing = run(&["aggregate", "--scheme", "ml-dsa-44"], Some(&lines));
+
+    assert!(from_dash.status.success(), "{}", stderr(&from_dash));
+    assert_eq!(stdout(&from_dash), stdout(&from_nothing));
+}
+
+#[test]
+fn a_flag_before_a_command_says_to_put_flags_after_it() {
+    let fx = p2wpkh_fixture();
+
+    for args in [
+        &["--fee-rate", "10", "weight", &fx.hex][..],
+        &[
+            "--api",
+            "http://localhost:1",
+            "migrate",
+            "--scheme",
+            "ml-dsa-44",
+        ][..],
+    ] {
+        let output = run(args, None);
+
+        assert!(!output.status.success(), "{args:?}");
+        let text = stderr(&output);
+        assert!(
+            text.contains("put flags after the command name"),
+            "{args:?}: {text}"
+        );
+        assert!(!text.contains("unknown command"), "{args:?}: {text}");
+    }
+}
