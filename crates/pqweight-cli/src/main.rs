@@ -2,6 +2,8 @@ use std::fmt::Write as _;
 use std::io::Read;
 use std::process::ExitCode;
 
+mod fetch;
+
 use pqweight::{
     AggregateResult, BaselineSpendType, BlockRow, BreakdownKind, BreakdownRow, ExposedType,
     ExposureRow, FeeRate, Hash256, InputResult, KeyExposure, MAX_BLOCK_WEIGHT,
@@ -38,26 +40,101 @@ fn run(args: &[String]) -> Result<String, String> {
     }
 }
 
-const USAGE: &str = "usage: pqweight [--scheme <scheme>] [--fee-rate <rate>] [<hex>]\n       pqweight weight [--json] [<hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [<hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]\n       pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]\n       pqweight move-cost [--json] <snapshot>\n       pqweight split-blocks [<path>]\n       pqweight table [--markdown | --json]";
+const USAGE: &str = "usage: pqweight [--scheme <scheme>] [--fee-rate <rate>] [--api <url>] [<txid-or-hex>]\n       pqweight weight [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]\n       pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]\n       pqweight move-cost [--json] <snapshot>\n       pqweight split-blocks [<path>]\n       pqweight table [--markdown | --json]";
 
 fn run_weight(args: &[String]) -> Result<String, String> {
+    let (api, args) = take_api_arg(args)?;
     let json = args.iter().any(|arg| arg == "--json");
     let positional: Vec<&str> = args
         .iter()
         .map(String::as_str)
         .filter(|arg| *arg != "--json")
         .collect();
-    let hex = hex_arg_or_stdin(&positional)?;
-    let bytes = decode_hex(hex.trim())?;
-    let result = pqweight::transaction_weight(&bytes).map_err(|err| err.to_string())?;
-    if json {
-        Ok(weight_json(&result))
+    let input = read_transaction(&positional, api.as_deref())?;
+    let result = pqweight::transaction_weight(&input.bytes).map_err(|err| err.to_string())?;
+    let output = if json {
+        weight_json(&result)
     } else {
-        Ok(format!(
+        format!(
             "weight: {}\nvsize: {}\nstripped size: {}\ntotal size: {}",
             result.weight, result.vsize, result.stripped_size, result.total_size
-        ))
+        )
+    };
+    Ok(with_source(output, input.fetched.as_ref(), json, false))
+}
+
+/// A transaction's bytes, and where they came from when they were fetched.
+struct TransactionInput {
+    bytes: Vec<u8>,
+    fetched: Option<fetch::Fetched>,
+}
+
+/// The one positional argument (or stdin) as a transaction: fetched from the
+/// API if it is a txid, decoded if it is hex. The one place every command
+/// that takes a single transaction resolves a txid.
+fn read_transaction(
+    positional: &[&str],
+    api_flag: Option<&str>,
+) -> Result<TransactionInput, String> {
+    let text = hex_arg_or_stdin(positional)?;
+    let text = text.trim();
+    if fetch::is_txid(text) {
+        let fetched = fetch::fetch(text, &fetch::api_base(api_flag))?;
+        Ok(TransactionInput {
+            bytes: fetched.bytes.clone(),
+            fetched: Some(fetched),
+        })
+    } else {
+        Ok(TransactionInput {
+            bytes: decode_hex(text)?,
+            fetched: None,
+        })
     }
+}
+
+/// `output` with, for a Fetched transaction, a line saying where it came from
+/// and what was checked: the last line of human output, or on stderr for
+/// `--json` so JSON shapes don't depend on the input. `paid_fee_shown` says
+/// whether the output uses the explorer's fee.
+fn with_source(
+    output: String,
+    fetched: Option<&fetch::Fetched>,
+    json: bool,
+    paid_fee_shown: bool,
+) -> String {
+    let Some(fetched) = fetched else {
+        return output;
+    };
+    let unverified = if paid_fee_shown {
+        "witness and fee"
+    } else {
+        "witness"
+    };
+    let line = format!(
+        "fetched from {}; txid checked, {unverified} not verified",
+        fetched.api
+    );
+    if json {
+        eprintln!("pqweight: {line}");
+        output
+    } else {
+        format!("{output}\n{line}")
+    }
+}
+
+/// Splits `--api <base-url>` out of `args`.
+fn take_api_arg(args: &[String]) -> Result<(Option<String>, Vec<String>), String> {
+    let mut api = None;
+    let mut rest = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--api" {
+            api = Some(iter.next().ok_or("--api needs a value")?.clone());
+        } else {
+            rest.push(arg.clone());
+        }
+    }
+    Ok((api, rest))
 }
 
 /// Parses the `--scheme <scheme>` and `--fee-rate <rate>` flags `migrate` and
@@ -103,6 +180,7 @@ fn parse_optional_scheme_and_fee_rate_args(
 }
 
 fn run_migrate(args: &[String]) -> Result<String, String> {
+    let (api, args) = take_api_arg(args)?;
     let json = args.iter().any(|arg| arg == "--json");
     let json_lines = args.iter().any(|arg| arg == "--json-lines");
     let args: Vec<String> = args
@@ -113,22 +191,21 @@ fn run_migrate(args: &[String]) -> Result<String, String> {
     let (parameter_set, fee_rate, positional) = parse_scheme_and_fee_rate_args(&args)?;
 
     if json_lines {
+        if api.is_some() {
+            return Err("--json-lines reads hex only, so --api doesn't apply".to_string());
+        }
         let text = read_path_or_stdin(&positional)?;
         return Ok(migrate_json_lines(&text, parameter_set, fee_rate));
     }
 
-    let hex = hex_arg_or_stdin(&positional)?;
-    let (baseline, migration) = migrate_one(&hex, parameter_set)?;
-    if json {
-        Ok(migrate_json(None, &baseline, &migration, fee_rate))
+    let input = read_transaction(&positional, api.as_deref())?;
+    let (baseline, migration) = migrate_bytes(&input.bytes, parameter_set)?;
+    let output = if json {
+        migrate_json(None, &baseline, &migration, fee_rate)
     } else {
-        Ok(migrate_human(
-            &baseline,
-            &migration,
-            parameter_set,
-            fee_rate,
-        ))
-    }
+        migrate_human(&baseline, &migration, parameter_set, fee_rate)
+    };
+    Ok(with_source(output, input.fetched.as_ref(), json, false))
 }
 
 /// `migrate --json` over every non-blank line of `text`, one output line each,
@@ -143,22 +220,26 @@ fn migrate_json_lines(
     text.lines()
         .enumerate()
         .filter(|(_, line)| !line.trim().is_empty())
-        .map(|(index, line)| match migrate_one(line, parameter_set) {
-            Ok((baseline, migration)) => {
-                migrate_json(Some(index + 1), &baseline, &migration, fee_rate)
+        .map(|(index, line)| {
+            match decode_hex(line.trim()).and_then(|bytes| migrate_bytes(&bytes, parameter_set)) {
+                Ok((baseline, migration)) => {
+                    migrate_json(Some(index + 1), &baseline, &migration, fee_rate)
+                }
+                Err(message) => format!(
+                    r#"{{"line":{},"error":{}}}"#,
+                    index + 1,
+                    json_string(&message)
+                ),
             }
-            Err(message) => format!(
-                r#"{{"line":{},"error":{}}}"#,
-                index + 1,
-                json_string(&message)
-            ),
         })
         .collect::<Vec<_>>()
         .join("\n")
 }
 
-/// `pqweight <hex>`: the transaction under every Parameter set, today's rules
-/// only. With `--scheme` it is exactly `migrate --scheme`. `--json` is an
+/// `pqweight <txid-or-hex>`: the transaction under every Parameter set,
+/// today's rules only. The fee column uses `--fee-rate`, else a Fetched
+/// transaction's Paid fee rate, else is left out. With `--scheme` it is
+/// exactly `migrate --scheme` (so no Paid fee rate default). `--json` is an
 /// error, with or without `--scheme`: the comparison has no JSON shape.
 fn run_compare(args: &[String]) -> Result<String, String> {
     if args.iter().any(|arg| arg == "--json") {
@@ -167,17 +248,18 @@ fn run_compare(args: &[String]) -> Result<String, String> {
                 .to_string(),
         );
     }
-    let (parameter_set, fee_rate, positional) = parse_optional_scheme_and_fee_rate_args(args)?;
+    let (api, own_args) = take_api_arg(args)?;
+    let (parameter_set, fee_rate, positional) = parse_optional_scheme_and_fee_rate_args(&own_args)?;
     if parameter_set.is_some() {
         return run_migrate(args);
     }
-    let hex = hex_arg_or_stdin(&positional)?;
-    let bytes = decode_hex(hex.trim())?;
-    let baseline = pqweight::transaction_weight(&bytes).map_err(|err| err.to_string())?;
+    let input = read_transaction(&positional, api.as_deref())?;
+    let bytes = &input.bytes;
+    let baseline = pqweight::transaction_weight(bytes).map_err(|err| err.to_string())?;
     let migrations = PARAMETER_SETS
         .into_iter()
         .map(|parameter_set| {
-            pqweight::migrate(&bytes, parameter_set)
+            pqweight::migrate(bytes, parameter_set)
                 .map(|migration| (parameter_set, migration))
                 .map_err(|err| err.to_string())
         })
@@ -187,9 +269,64 @@ fn run_compare(args: &[String]) -> Result<String, String> {
         .iter()
         .all(|(_, migration)| migration.migrated.is_some())
     {
-        Ok(compare_human(&baseline, &migrations, fee_rate))
+        // `--fee-rate` beats the Paid fee rate.
+        let fee_column = fee_rate.map(FeeColumn::Rate).or_else(|| {
+            input.fetched.as_ref().map(|fetched| FeeColumn::Paid {
+                paid: fetched.fee,
+                vsize: baseline.vsize,
+            })
+        });
+        let paid_fee_shown = matches!(fee_column, Some(FeeColumn::Paid { .. }));
+        let output = compare_human(&baseline, &migrations, fee_column.as_ref());
+        Ok(with_source(
+            output,
+            input.fetched.as_ref(),
+            false,
+            paid_fee_shown,
+        ))
     } else {
-        Ok(compare_partial_human(&migrations))
+        let output = compare_partial_human(&migrations);
+        Ok(with_source(output, input.fetched.as_ref(), false, false))
+    }
+}
+
+/// What the comparison's fee column prices each row at.
+enum FeeColumn {
+    /// A `--fee-rate`.
+    Rate(FeeRate),
+    /// A Fetched transaction's Paid fee rate: `paid` sat for its `vsize` vB,
+    /// kept as that fraction so today's row is exactly what was paid.
+    Paid { paid: u64, vsize: u64 },
+}
+
+impl FeeColumn {
+    /// The column heading, naming the rate and, for the Paid fee rate, that
+    /// it is the explorer's word.
+    fn header(&self) -> String {
+        match self {
+            Self::Rate(rate) => format!("fee (sat, {rate} sat/vB)"),
+            Self::Paid { paid, vsize } => {
+                format!(
+                    "fee (sat, explorer says paid {} sat/vB)",
+                    ratio(*paid, *vsize)
+                )
+            }
+        }
+    }
+
+    /// The fee for `vsize` vB at this column's rate, rounded up as [`fee`] is.
+    fn fee(&self, vsize: u64) -> u64 {
+        match self {
+            Self::Rate(rate) => fee(vsize, *rate),
+            Self::Paid {
+                paid,
+                vsize: paid_vsize,
+            } => {
+                let sats =
+                    (u128::from(*paid) * u128::from(vsize)).div_ceil(u128::from(*paid_vsize));
+                u64::try_from(sats).expect("a fee scaled by a vsize ratio fits in a u64")
+            }
+        }
     }
 }
 
@@ -267,11 +404,11 @@ fn distinct<T: Copy + PartialEq>(items: &[T]) -> Vec<T> {
 fn compare_human(
     baseline: &TransactionWeight,
     migrations: &[(ParameterSet, Migration)],
-    fee_rate: Option<FeeRate>,
+    fee_column: Option<&FeeColumn>,
 ) -> String {
     let mut header = cells(&["", "weight (WU)", "vsize (vB)", "x today"]);
-    if let Some(rate) = fee_rate {
-        header.push(format!("fee (sat, {rate} sat/vB)"));
+    if let Some(column) = fee_column {
+        header.push(column.header());
     }
     let row = |label: &str, weight: &TransactionWeight| {
         let mut row = vec![
@@ -280,8 +417,8 @@ fn compare_human(
             grouped(weight.vsize),
             times(weight.weight, baseline.weight),
         ];
-        if let Some(rate) = fee_rate {
-            row.push(grouped(fee(weight.vsize, rate)));
+        if let Some(column) = fee_column {
+            row.push(grouped(column.fee(weight.vsize)));
         }
         row
     };
@@ -304,13 +441,12 @@ fn compare_human(
 const COMPARE_POINTER: &str = "hypothetical pricing (1:6 discount, pqdata area): pqweight table";
 
 /// One transaction's weight today and its migration.
-fn migrate_one(
-    hex: &str,
+fn migrate_bytes(
+    bytes: &[u8],
     parameter_set: ParameterSet,
 ) -> Result<(TransactionWeight, Migration), String> {
-    let bytes = decode_hex(hex.trim())?;
-    let baseline = pqweight::transaction_weight(&bytes).map_err(|err| err.to_string())?;
-    let migration = pqweight::migrate(&bytes, parameter_set).map_err(|err| err.to_string())?;
+    let baseline = pqweight::transaction_weight(bytes).map_err(|err| err.to_string())?;
+    let migration = pqweight::migrate(bytes, parameter_set).map_err(|err| err.to_string())?;
     Ok((baseline, migration))
 }
 

@@ -16,12 +16,12 @@ Or run it without installing: `cargo run -p pqweight-cli -- <command> ...`
 
 ## Usage
 
-`pqweight <hex>` compares a transaction across every parameter set. There are also six commands. `weight`, `migrate` and `aggregate` take raw transactions as hex, either as an argument or on stdin (`aggregate --blocks` takes raw blocks instead); `split-blocks` takes raw blocks; `move-cost` reads a UTXO snapshot file; `table` takes no input.
+`pqweight <txid-or-hex>` compares a transaction across every parameter set. There are also six commands. `weight` and `migrate` take one transaction as a txid or raw hex (see [By txid](#by-txid)); `aggregate` and `migrate --json-lines` take raw transactions as hex only, either as an argument or on stdin (`aggregate --blocks` takes raw blocks instead); `split-blocks` takes raw blocks; `move-cost` reads a UTXO snapshot file; `table` takes no input.
 
 ```
-pqweight [--scheme <scheme>] [--fee-rate <rate>] [<hex>]
-pqweight weight [--json] [<hex>]
-pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [<hex>]
+pqweight [--scheme <scheme>] [--fee-rate <rate>] [--api <url>] [<txid-or-hex>]
+pqweight weight [--json] [--api <url>] [<txid-or-hex>]
+pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [--api <url>] [<txid-or-hex>]
 pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]
 pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]
 pqweight move-cost [--json] <snapshot>
@@ -53,6 +53,14 @@ Getting the hex from a node:
 ```sh
 bitcoin-cli getrawtransaction <txid> | pqweight weight
 ```
+
+### By txid
+
+A 64-hex-digit argument is a txid. pqweight fetches the raw transaction and its fee from the mempool.space REST API (`GET {api}/tx/{txid}/hex` and `GET {api}/tx/{txid}`), which reveals the txid to that server. `--api <base-url>` picks another one (a self-hosted mempool, testnet or signet), then the `PQWEIGHT_API` environment variable, then `https://mempool.space/api`.
+
+The txid is recomputed from the fetched bytes, and a mismatch is an error. The txid doesn't cover the witness, and the fee comes from the explorer's view of the spent outputs, so neither is verified: the output ends with `fetched from <api>; txid checked, witness not verified` (on stderr with `--json`). The explorer's reported weight must equal the weight of the bytes it served; that only catches an inconsistent explorer, not a dishonest one.
+
+Without `--fee-rate`, `pqweight <txid>` prices every row at the rate the transaction paid: today's row is the fee it actually paid, and each parameter set's row scales it by vsize.
 
 ### What a transaction would weigh with PQ signatures
 

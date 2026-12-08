@@ -215,7 +215,7 @@ fn check_witness_commitment(
 
 /// The txid: double SHA-256 of the transaction without its segwit marker,
 /// flag and witness section.
-fn txid(raw: &[u8], witness_range: Option<Range<usize>>) -> Hash256 {
+pub(crate) fn txid(raw: &[u8], witness_range: Option<Range<usize>>) -> Hash256 {
     match witness_range {
         None => sha256d(&[raw]),
         Some(witness) => sha256d(&[&raw[..4], &raw[6..witness.start], &raw[witness.end..]]),

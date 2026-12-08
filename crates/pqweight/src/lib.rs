@@ -84,6 +84,18 @@ pub fn transaction_weight(bytes: &[u8]) -> Result<TransactionWeight, ParseError>
     })
 }
 
+/// The **txid** of a raw serialized transaction: double SHA-256 of it without
+/// the segwit marker, flag and witness. It commits to every byte except the
+/// witness, so a txid alone can't vouch for a witness.
+///
+/// # Errors
+///
+/// Returns a [`ParseError`] if `bytes` is not a complete transaction.
+pub fn txid(bytes: &[u8]) -> Result<Hash256, ParseError> {
+    let parsed = parser::parse(bytes)?;
+    Ok(block::txid(bytes, parsed.witness_range))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -12,9 +12,12 @@ path = "src/main.rs"
 
 [dependencies]
 pqweight = { path = "../pqweight" }
+serde_json = "1"
+ureq = "3.6.0"
 
 [lints]
 workspace = true
 
 [dev-dependencies]
+bitcoin = "0.32.102"
 serde_json = "1"

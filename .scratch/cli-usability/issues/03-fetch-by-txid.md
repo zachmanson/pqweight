@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: resolved
 
 # Fetch by txid, with the txid check and the Paid fee rate
 
@@ -22,3 +22,20 @@ Spec: `../spec.md` ("Fetching"). Blocked by: 02
 - 404 → the not-found message.
 - Precedence of `--api` over `PQWEIGHT_API`.
 - Decide and note whether to check that the explorer's reported weight equals ours (a cheap extra consistency check, not a verification).
+
+## Answer
+
+Done (uncommitted at handoff). Network code is `crates/pqweight-cli/src/fetch.rs`. `read_transaction` in `main.rs` is the one resolver, used by the bare form, `weight` and `migrate`, for an argument or stdin. New library fn `pqweight::txid()`, checked against rust-bitcoin on every Fixture. Tests: `crates/pqweight-cli/tests/fetch.rs`, a stub explorer on localhost.
+
+Decisions (agreed with the user):
+
+- Weight check: yes. The explorer's reported weight must equal the weight of the bytes it served, or it's a hard error. It catches an inconsistent explorer, not a dishonest one.
+- Paid fee column: kept as the fraction fee/vsize. The today row is exactly the paid fee, each Parameter set row is paid × its vsize / today's vsize rounded up, and the header is "fee (sat, explorer says paid 9.17 sat/vB)".
+- `--json`: stdout is byte-identical to hex input; the source line goes to stderr.
+- `--api` with `--json-lines` is an error.
+- Source line wording: "witness and fee not verified" only when the Paid fee rate is shown (bare form without `--fee-rate`). Otherwise "witness not verified", since no fee is used.
+- `pqweight --scheme X <txid>` is exactly `migrate --scheme X`, so it has no Paid fee default.
+- 30 s global timeout per request (ureq has none by default). It isn't tested, since a test would have to wait 30 s.
+- ureq 3's default rustls backend uses aws-lc-rs. It builds on Windows MSVC here; switch to ring if CI ever trips on it.
+
+Notes for 04: help needs the privacy line ("fetching reveals the txid to the server"). USAGE already shows `--api` and `<txid-or-hex>`.
