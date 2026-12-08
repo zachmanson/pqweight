@@ -66,7 +66,7 @@ bitcoin-cli getrawtransaction <txid> | pqweight weight
 
 A 64-hex-digit argument is a txid. pqweight fetches the raw transaction and its fee from the mempool.space REST API (`GET {api}/tx/{txid}/hex` and `GET {api}/tx/{txid}`), which reveals the txid to that server. `--api <base-url>` picks another one (a self-hosted mempool, testnet or signet), then the `PQWEIGHT_API` environment variable, then `https://mempool.space/api`.
 
-The txid is recomputed from the fetched bytes, and a mismatch is an error. The txid doesn't cover the witness, and the fee comes from the explorer's view of the spent outputs, so neither is verified: the output ends with `fetched from <api>; txid checked, witness not verified` (on stderr with `--json`). The explorer's reported weight must equal the weight of the bytes it served; that only catches an inconsistent explorer, not a dishonest one.
+The txid is recomputed from the fetched bytes, and a mismatch is an error. The txid doesn't cover the witness, and the fee comes from the explorer's view of the spent outputs, so neither is verified (a fee over 21 million BTC is rejected as impossible): the output ends with `fetched from <api>; txid checked, witness not verified` (on stderr with `--json`). The explorer's reported weight must equal the weight of the bytes it served; that only catches an inconsistent explorer, not a dishonest one.
 
 Without `--fee-rate`, `pqweight <txid>` prices every row at the rate the transaction paid: today's row is the fee it actually paid, and each parameter set's row scales it by vsize.
 
