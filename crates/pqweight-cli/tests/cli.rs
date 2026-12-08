@@ -44,7 +44,12 @@ fn run(args: &[&str], stdin: Option<&str>) -> Output {
         .expect("binary starts");
     let mut pipe = child.stdin.take().unwrap();
     if let Some(text) = stdin {
-        pipe.write_all(text.as_bytes()).unwrap();
+        // A command may fail (an unknown flag, say) and exit before reading
+        // stdin; writing to it is then a broken pipe, which is not an error.
+        match pipe.write_all(text.as_bytes()) {
+            Err(err) if err.kind() != std::io::ErrorKind::BrokenPipe => panic!("{err}"),
+            _ => {}
+        }
     }
     drop(pipe); // close stdin so a command reading it sees EOF
     child.wait_with_output().unwrap()
