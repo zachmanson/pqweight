@@ -806,9 +806,9 @@ fn single_key_leaf_spend<'a>(witness: &'a [&'a [u8]]) -> Option<SingleKeyLeafSpe
     let [stack @ .., leaf, control_block] = witness else {
         return None;
     };
-    let ops = read_leaf_ops(leaf)?;
+    let ops = read_script_elements(leaf)?;
     let unsupported_opcode = ops.iter().any(|op| {
-        matches!(op, LeafOp::Opcode(opcode) if is_multi_key_check(*opcode) || is_op_success(*opcode))
+        matches!(op, ScriptElement::Opcode(opcode) if is_multi_key_check(*opcode) || is_op_success(*opcode))
     });
     if unsupported_opcode {
         return None;
@@ -816,10 +816,10 @@ fn single_key_leaf_spend<'a>(witness: &'a [&'a [u8]]) -> Option<SingleKeyLeafSpe
     let mut checks = ops
         .iter()
         .enumerate()
-        .filter(|(_, op)| matches!(op, LeafOp::Opcode(OP_CHECKSIG | OP_CHECKSIGVERIFY)));
+        .filter(|(_, op)| matches!(op, ScriptElement::Opcode(OP_CHECKSIG | OP_CHECKSIGVERIFY)));
     let (check_index, _) = checks.next()?;
     let key_pushed_before_check = check_index > 0
-        && matches!(ops[check_index - 1], LeafOp::DirectPush(key) if key.len() == 32);
+        && matches!(ops[check_index - 1], ScriptElement::DirectPush(key) if key.len() == 32);
     let one_signature = stack
         .iter()
         .filter(|stack_item| is_schnorr_signature(stack_item))
@@ -834,10 +834,11 @@ fn single_key_leaf_spend<'a>(witness: &'a [&'a [u8]]) -> Option<SingleKeyLeafSpe
     )
 }
 
-/// One element of a tapscript leaf or a contract's witnessScript. Pushes are
-/// told apart by encoding because the templates only swap a key pushed
-/// directly.
-enum LeafOp<'a> {
+/// One element of a script that may use every push form: a tapscript leaf or a
+/// contract's witnessScript (unlike [`ScriptOp`], which only multisig scripts
+/// use). Pushes are told apart by encoding because the templates only swap a
+/// key pushed directly.
+enum ScriptElement<'a> {
     /// A push with opcode 0x01 to 0x4b.
     DirectPush(&'a [u8]),
     /// A push with `OP_PUSHDATA1`, `OP_PUSHDATA2` or `OP_PUSHDATA4`.
@@ -845,17 +846,17 @@ enum LeafOp<'a> {
     Opcode(u8),
 }
 
-/// Splits a leaf or witnessScript into ops, with every push form a script may
-/// use (inscription envelopes push data with `OP_PUSHDATA1` and
+/// Splits a leaf or witnessScript into elements, with every push form a script
+/// may use (inscription envelopes push data with `OP_PUSHDATA1` and
 /// `OP_PUSHDATA2`). Returns `None` for a push that runs past the end.
-fn read_leaf_ops(leaf: &[u8]) -> Option<Vec<LeafOp<'_>>> {
+fn read_script_elements(script: &[u8]) -> Option<Vec<ScriptElement<'_>>> {
     let mut ops = Vec::new();
-    let mut rest = leaf;
+    let mut rest = script;
     while let Some((&opcode, tail)) = rest.split_first() {
         let (op, tail) = match opcode {
             0x01..=0x4b => {
                 let (push, tail) = tail.split_at_checked(usize::from(opcode))?;
-                (LeafOp::DirectPush(push), tail)
+                (ScriptElement::DirectPush(push), tail)
             }
             0x4c..=0x4e => {
                 let (len, tail) = match opcode {
@@ -873,9 +874,9 @@ fn read_leaf_ops(leaf: &[u8]) -> Option<Vec<LeafOp<'_>>> {
                     }
                 };
                 let (_, tail) = tail.split_at_checked(len)?;
-                (LeafOp::PushData, tail)
+                (ScriptElement::PushData, tail)
             }
-            _ => (LeafOp::Opcode(opcode), tail),
+            _ => (ScriptElement::Opcode(opcode), tail),
         };
         ops.push(op);
         rest = tail;
@@ -896,11 +897,11 @@ impl ContractSpend<'_> {
     /// `OP_CHECKMULTISIGVERIFY`, so the migration relies on PQ keeping that
     /// opcode's layout.
     fn uses_checkmultisig(&self) -> bool {
-        read_leaf_ops(self.script).is_some_and(|ops| {
+        read_script_elements(self.script).is_some_and(|ops| {
             ops.iter().any(|op| {
                 matches!(
                     op,
-                    LeafOp::Opcode(OP_CHECKMULTISIG | OP_CHECKMULTISIGVERIFY)
+                    ScriptElement::Opcode(OP_CHECKMULTISIG | OP_CHECKMULTISIGVERIFY)
                 )
             })
         })
@@ -971,11 +972,11 @@ fn is_public_key(item: &[u8]) -> bool {
 
 /// The public keys a script pushes directly, wherever they sit.
 fn script_public_keys(script: &[u8]) -> Vec<&[u8]> {
-    read_leaf_ops(script)
+    read_script_elements(script)
         .unwrap_or_default()
         .into_iter()
         .filter_map(|op| match op {
-            LeafOp::DirectPush(push) if is_public_key(push) => Some(push),
+            ScriptElement::DirectPush(push) if is_public_key(push) => Some(push),
             _ => None,
         })
         .collect()
@@ -996,11 +997,11 @@ fn contract_spend<'a>(witness: &'a [&'a [u8]]) -> Option<ContractSpend<'a>> {
     {
         return None;
     }
-    let ops = read_leaf_ops(script)?;
+    let ops = read_script_elements(script)?;
     let has_signature_check = ops.iter().any(|op| {
         matches!(
             op,
-            LeafOp::Opcode(
+            ScriptElement::Opcode(
                 OP_CHECKSIG | OP_CHECKSIGVERIFY | OP_CHECKMULTISIG | OP_CHECKMULTISIGVERIFY
             )
         )
