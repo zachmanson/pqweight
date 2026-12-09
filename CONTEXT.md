@@ -88,12 +88,16 @@ What one row of the weight table signs with: a Parameter set, or SHRINCS at a st
 _Avoid_: Parameter set (for SHRINCS rows), scheme
 
 **Baseline spend type**:
-The kind of spend a real input performs today, such as P2WPKH, P2TR key-path, P2TR script-path single-key or P2WSH contract. Each Migration template covers exactly one.
+The kind of spend a real input performs today, such as P2WPKH, P2TR key-path, P2TR script-path single-key, P2TR script-path multi-key or P2WSH contract. Each Migration template covers exactly one.
 _Avoid_: Script type, address type
 
 **Single-key leaf**:
-A tapscript leaf (version `0xc0`) whose only signature check is one 32-byte key pushed right before `OP_CHECKSIG` or `OP_CHECKSIGVERIFY`, spent with exactly one 64 or 65-byte stack item. Every other op and data push, such as an inscription envelope, is carried unchanged by its Migration template.
+A tapscript leaf (version `0xc0`) whose only signature check is one 32-byte key pushed right before `OP_CHECKSIG` or `OP_CHECKSIGVERIFY`, spent with at most one 64 or 65-byte stack item (none when the check is given an empty signature). Every other op and data push, such as an inscription envelope, is carried unchanged by its Migration template.
 _Avoid_: inscription leaf, pk leaf
+
+**Multi-key leaf**:
+A tapscript leaf (version `0xc0`) with two or more signature checks (`OP_CHECKSIG`, `OP_CHECKSIGVERIFY`, `OP_CHECKSIGADD`), each right after a 32-byte key push, such as `multi_a` or a `CHECKSIGVERIFY` chain. Every 64 or 65-byte stack item is a signature, empty items are non-signers, and every other byte is carried unchanged by its Migration template. It has no Multisig threshold.
+_Avoid_: tapscript multisig, multi_a (for the whole class)
 
 **Contract script**:
 A P2WSH or P2SH-P2WSH witnessScript other than standard multisig, such as a hashlock, timelock or Lightning script. Its Migration template swaps every key and signature for a PQ one, whether in the script or on the stack, and carries every other byte unchanged.
