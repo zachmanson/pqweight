@@ -213,9 +213,39 @@ Same ten blocks, `pqweight aggregate --json --fee-rate 10` at every parameter se
 
 **Every figure is within 2% of September's**, as the (a) ratios were: (b) 6.53× vs 6.63× and (c) 3.38× vs 3.43× at ML-DSA-44, (c) 6.12× vs 6.22× at SLH-DSA-128s. The same limit binds in both samples for every parameter set. The Second calculation finds 0 mismatches on this sample, per transaction and in `aggregate`'s regime totals.
 
+## After ticket 09: multi-key tapscript leaves (2026-12-09)
+
+Ticket 09 (`.scratch/pq-migration/issues/09-multi-a-leaves.md`) replaced slice 5's single-key leaf rule with one rule for every tapscript leaf: each `OP_CHECKSIG`, `OP_CHECKSIGVERIFY` or `OP_CHECKSIGADD` must come right after a direct 32-byte push (the key), every 64 or 65-byte stack item is a signature, there can't be more signatures than keys, and every other byte is carried unchanged. A leaf with one check keeps the label P2TR script-path single-key. Two or more is the new **P2TR script-path multi-key**. Same ten blocks, `pqweight aggregate --json` at `99edad2` (before) and with the change (after).
+
+**Done under the 0.5% bar on purpose.** Ticket 08 set the bar for a new template at 0.5% of Input weight, and the multi-key leaves here are 0.29%. Ticket 09 went ahead anyway (its decision 1): it was the last open ticket, the template is a small extension of slice 5's, `multi_a` is how tapscript does multisig, and the shape grew from 2 inputs in September to 134 here.
+
+**115 of the 134** Unmapped P2TR script-path inputs are now mapped as multi-key: all 109 `multi_a` leaves (every one 2-of-2, `<key> CHECKSIG <key> CHECKSIGADD OP_2 NUMEQUAL`, both keys signing), 3 three-key chains (`<key> CHECKSIGVERIFY <key> CHECKSIGVERIFY <key> CHECKSIG`) and 3 two-key chains of September's shape. No other input changed Baseline spend type: the 4,405 single-key inputs and their weights are the same, so no empty-signature leaf turned up.
+
+**19 inputs (16,972 WU, 0.07% of Input weight) fail the key rule and stay Unmapped.** All 19 have one leaf shape from one protocol: `<12> TOALTSTACK <32> TOALTSTACK <20> TOALTSTACK <32> DUP HASH256 <32> EQUALVERIFY CHECKSIGVERIFY <32> CHECKSIGVERIFY HASH160 <20> EQUALVERIFY DEPTH OP_1 NUMEQUAL IF … ENDIF`. The first key is pushed, duplicated and checked against a hash before its `CHECKSIGVERIFY`, so the op right before that check is `EQUALVERIFY`, not the key. Keys that aren't directly before their check op are out of scope (ticket 09, decision 2: a 32-byte push elsewhere in a leaf can be a hash as easily as a key). The census counts the same 19 as "other multi-key leaf".
+
+| | Before | After |
+|---|---|---|
+| Mapped inputs | 69,676 of 69,810 (99.81%) | 69,791 (99.97%) |
+| Mapped Input weight | 23,229,215 of 23,296,294 WU (99.71%) | 23,279,322 WU (99.93%) |
+| Unmapped Input weight | 67,079 WU (0.29%) | 16,972 WU (0.07%) |
+| Fully mapped transactions | 42,071 of 42,147 (99.82%) | 42,128 (99.95%) |
+| Partially mapped baseline weight | 118,182 WU (0.32%) | 21,038 WU (0.06%) |
+
+Fully mapped totals (the 57 transactions that joined add 97,144 WU of baseline):
+
+| Parameter set | Migrated weight before | Migrated weight after | Ratio before | Ratio after | Exposed in output share of Added weight before / after |
+|---|---|---|---|---|---|
+| ML-DSA-44 | 297,233,527 (of 36,711,802) | 298,295,564 (of 36,808,946) | 8.10× | 8.10× | 15.43% / 15.70% |
+| Falcon-512 | 141,520,864 | 142,005,947 | 3.85× | 3.86× | 15.63% / 15.90% |
+| SLH-DSA-128s | 592,147,343 | 594,314,070 | 16.13× | 16.15× | 15.45% / 15.72% |
+
+The multi-key inputs grow 17.9× at ML-DSA-44 (50,107 to 894,932 WU), close to 2-of-2 P2WSH multisig (20.0×) and above P2TR key-path (17.0×): almost all of their bytes are keys and signatures. Pricing regimes at ML-DSA-44, after: (a) 298,295,564, (b) 240,441,462, (c) 124,438,045 WU with 173,857,519 pqdata bytes; blocks needed 74.6 / 60.1 / 31.1, against 74.3 / 59.9 / 31.0 before.
+
+**No conclusion in this report changes.** Every figure moves by under 0.3%. The Second calculation, which now builds the multi-key template from `docs/migration-templates.md`, finds 0 mismatches on this sample and the Fixtures at all six parameter sets.
+
 ## Assumptions
 
-Same as the September report's Assumptions section, plus the census script's own heuristics:
+Same as the September report's Assumptions section, including the P2TR leaf recognition rule added there by ticket 09 (in a P2TR script-path leaf, every 32-byte push directly before `CHECKSIG`, `CHECKSIGVERIFY` or `CHECKSIGADD` is a public key and every 64 or 65-byte stack item is a signature; all other bytes are carried unchanged), plus the census script's own heuristics:
 
 - A leaf with any `OP_CHECKSIGADD` is `multi_a`. A leaf with two or more `CHECKSIG`/`CHECKSIGVERIFY`/`CHECKSIGADD` ops is multi-key.
 - An annex is a last witness item starting `0x50` in a witness of 2 or more items.

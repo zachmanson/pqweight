@@ -13,6 +13,7 @@ fn each_baseline_spend_type_has_the_key_exposure_of_its_output() {
     let cases = [
         (T::P2trKeyPath, E::ExposedInOutput),
         (T::P2trScriptPathSingleKey, E::ExposedInOutput),
+        (T::P2trScriptPathMultiKey, E::ExposedInOutput),
         (T::P2wpkh, E::HashedUntilSpend),
         (T::P2shP2wpkh, E::HashedUntilSpend),
         (T::P2pkh, E::HashedUntilSpend),

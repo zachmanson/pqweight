@@ -103,9 +103,12 @@ pub enum BaselineSpendType {
     P2shMultisig(MultisigThreshold),
     /// Empty scriptSig, witness `[stack items, leaf, control block]` whose leaf
     /// is a **Single-key leaf**. Migrates to a PQ key in the leaf, a PQ
-    /// signature in place of the Schnorr one, and a control block without the
-    /// internal key (see [`single_key_leaf_spend`]).
+    /// signature in place of the Schnorr one (if any), and a control block
+    /// without the internal key (see [`leaf_spend`]).
     P2trScriptPathSingleKey,
+    /// As [`Self::P2trScriptPathSingleKey`], but the leaf is a **Multi-key
+    /// leaf**: every key in it and every signature on the stack are swapped.
+    P2trScriptPathMultiKey,
     /// Empty scriptSig, witness `[stack items, script]` whose script is a
     /// **Contract script**. Migrates by swapping every key and signature for a
     /// PQ one and keeping every other byte (see [`contract_spend`]).
@@ -134,7 +137,9 @@ impl BaselineSpendType {
         match self {
             // A script-path output key is the internal key tweaked, so breaking
             // it opens the key path whatever the leaves say.
-            Self::P2trKeyPath | Self::P2trScriptPathSingleKey => KeyExposure::ExposedInOutput,
+            Self::P2trKeyPath | Self::P2trScriptPathSingleKey | Self::P2trScriptPathMultiKey => {
+                KeyExposure::ExposedInOutput
+            }
             Self::P2wpkh
             | Self::P2shP2wpkh
             | Self::P2pkh
@@ -147,7 +152,8 @@ impl BaselineSpendType {
         }
     }
 
-    /// The Multisig threshold of a multisig spend type, `None` for single-key ones.
+    /// The Multisig threshold of a `CHECKMULTISIG` spend type, `None` for every
+    /// other type (multi-key tapscript leaves have none, ticket 09 decision 6).
     #[must_use]
     pub fn threshold(self) -> Option<MultisigThreshold> {
         match self {
@@ -161,6 +167,7 @@ impl BaselineSpendType {
             | Self::PayToAnchor
             | Self::Coinbase
             | Self::P2trScriptPathSingleKey
+            | Self::P2trScriptPathMultiKey
             | Self::P2wshContract
             | Self::P2shP2wshContract => None,
         }
@@ -200,7 +207,8 @@ pub enum InputResult {
 pub enum UnmappedReason {
     /// Empty scriptSig; after removing any annex, at least 2 witness items remain
     /// and the last is a control block (33 + 32k bytes, tapscript leaf version),
-    /// but the spend is not a single-key leaf (multi-key leaves, an annex, and
+    /// but the spend is not a single-key or multi-key leaf (a key not pushed
+    /// right before its check op, more signatures than keys, an annex, and
     /// other leaf shapes).
     P2trScriptPath,
     /// Empty scriptSig, a 64 or 65-byte Schnorr signature, then an annex.
@@ -330,9 +338,13 @@ const CONTRACT_ASSUMPTION: &str = "in a P2WSH contract, every key-shaped push (3
 const P2SH_MULTISIG_ASSUMPTION: &str =
     "P2SH multisig spends migrate to a witness-carried script with an empty scriptSig";
 
-/// Assumption stated when any input is a P2TR script-path single-key spend
-/// (ticket 05, decision 1; depth-one rule from weight-table ticket 01).
+/// Assumption stated when any input is a P2TR script-path single-key or
+/// multi-key spend (ticket 05, decision 1; depth-one rule from weight-table ticket 01).
 const P2TR_SCRIPT_PATH_ASSUMPTION: &str = "migrated script-path outputs commit to the script tree's Merkle root directly (no internal key, no key path, as in BIP-360); the control block is the leaf-version byte plus the Merkle path, and a depth-zero leaf gains one 32-byte sibling hash because BIP 360 0.12.0 makes depth-zero trees anyone-can-spend";
+
+/// Assumption stated when any input is a P2TR script-path single-key or
+/// multi-key spend (ticket 09, decision 10): how the template reads a leaf.
+const P2TR_LEAF_ASSUMPTION: &str = "in a P2TR script-path leaf, every 32-byte push directly before CHECKSIG, CHECKSIGVERIFY or CHECKSIGADD is a public key and every 64 or 65-byte stack item is a signature; all other bytes are carried unchanged";
 
 /// The assumptions that apply, in a fixed order: the base assumptions every
 /// migration states, then any specific to this parameter set, then any specific
@@ -368,8 +380,14 @@ fn assumptions(
     if spend_types().any(|spend_type| matches!(spend_type, BaselineSpendType::P2shMultisig(_))) {
         assumptions.push(P2SH_MULTISIG_ASSUMPTION);
     }
-    if spend_types().any(|spend_type| spend_type == BaselineSpendType::P2trScriptPathSingleKey) {
+    if spend_types().any(|spend_type| {
+        matches!(
+            spend_type,
+            BaselineSpendType::P2trScriptPathSingleKey | BaselineSpendType::P2trScriptPathMultiKey
+        )
+    }) {
         assumptions.push(P2TR_SCRIPT_PATH_ASSUMPTION);
+        assumptions.push(P2TR_LEAF_ASSUMPTION);
     }
     if is_contract {
         assumptions.push(CONTRACT_ASSUMPTION);
@@ -506,10 +524,9 @@ fn migrated_signatures(spend_type: BaselineSpendType, input: &ParsedInput<'_>) -
             let m = u64::from(threshold.m);
             (m, m + 2)
         }
-        BaselineSpendType::P2trScriptPathSingleKey => {
-            let spend =
-                single_key_leaf_spend(witness).expect("classified as a single-key leaf spend");
-            (1, spend.stack.len() as u64 + 2)
+        BaselineSpendType::P2trScriptPathSingleKey | BaselineSpendType::P2trScriptPathMultiKey => {
+            let spend = leaf_spend(witness).expect("classified as a leaf spend");
+            (spend.signatures() as u64, spend.stack.len() as u64 + 2)
         }
         BaselineSpendType::P2wshContract | BaselineSpendType::P2shP2wshContract => {
             let spend = contract_spend(witness).expect("classified as a contract spend");
@@ -541,6 +558,7 @@ fn migrated_script_sig(spend_type: BaselineSpendType, original: &[u8]) -> &[u8] 
         | BaselineSpendType::P2wshMultisig(_)
         | BaselineSpendType::P2shMultisig(_)
         | BaselineSpendType::P2trScriptPathSingleKey
+        | BaselineSpendType::P2trScriptPathMultiKey
         | BaselineSpendType::P2wshContract => &[],
         BaselineSpendType::P2shP2wpkh
         | BaselineSpendType::P2shP2wshMultisig(_)
@@ -572,9 +590,9 @@ fn migrated_witness_size(
         | BaselineSpendType::P2shMultisig(threshold) => {
             multisig_witness_size(threshold, parameter_set)
         }
-        BaselineSpendType::P2trScriptPathSingleKey => {
-            single_key_leaf_spend(input.witness.as_deref().unwrap_or(&[]))
-                .expect("classified as a single-key leaf spend")
+        BaselineSpendType::P2trScriptPathSingleKey | BaselineSpendType::P2trScriptPathMultiKey => {
+            leaf_spend(input.witness.as_deref().unwrap_or(&[]))
+                .expect("classified as a leaf spend")
                 .migrated_witness_size(parameter_set)
         }
         BaselineSpendType::P2wshContract | BaselineSpendType::P2shP2wshContract => {
@@ -627,8 +645,8 @@ fn classify(input: &ParsedInput<'_>) -> Option<BaselineSpendType> {
     if let Some(threshold) = multisig_threshold(witness, KeySizes::CompressedOnly) {
         return Some(BaselineSpendType::P2wshMultisig(threshold));
     }
-    if single_key_leaf_spend(witness).is_some() {
-        return Some(BaselineSpendType::P2trScriptPathSingleKey);
+    if let Some(spend) = leaf_spend(witness) {
+        return Some(spend.spend_type());
     }
     if let [signature] = witness {
         // Schnorr signature, an optional trailing sighash byte. Anything with a
@@ -732,21 +750,41 @@ fn is_p2tr_key_path_with_annex(witness: &[&[u8]]) -> bool {
         if is_schnorr_signature(signature) && annex.first() == Some(&0x50))
 }
 
-/// A P2TR script-path spend whose leaf is a **Single-key leaf**, with the parts
-/// its Migration template changes.
-struct SingleKeyLeafSpend<'a> {
-    /// The witness items the leaf runs on, one of them the signature.
+/// A P2TR script-path spend of a **Single-key leaf** or a **Multi-key leaf**,
+/// with the parts its Migration template changes.
+struct LeafSpend<'a> {
+    /// The witness items the leaf runs on: signatures, empty slots and data.
     stack: &'a [&'a [u8]],
     leaf: &'a [u8],
     merkle_path_hashes: usize,
+    /// Keys in the leaf: one 32-byte push before each signature check.
+    keys: usize,
 }
 
-impl SingleKeyLeafSpend<'_> {
-    /// Bytes of the migrated witness `[stack items, leaf, control block]`: the
-    /// signature becomes a PQ signature, the leaf's 32-byte key push becomes a
-    /// PQ key push, and the control block drops the internal key, keeping the
-    /// leaf-version byte and the Merkle path (at least one hash: depth 1 is
-    /// the shallowest valid P2MR spend). Every other byte is unchanged.
+impl LeafSpend<'_> {
+    /// Single-key with one signature check, multi-key with two or more.
+    fn spend_type(&self) -> BaselineSpendType {
+        if self.keys == 1 {
+            BaselineSpendType::P2trScriptPathSingleKey
+        } else {
+            BaselineSpendType::P2trScriptPathMultiKey
+        }
+    }
+
+    /// Stack items that are signatures: every 64 or 65-byte item.
+    fn signatures(&self) -> usize {
+        self.stack
+            .iter()
+            .filter(|stack_item| is_schnorr_signature(stack_item))
+            .count()
+    }
+
+    /// Bytes of the migrated witness `[stack items, leaf, control block]`: each
+    /// signature becomes a PQ signature, each of the leaf's 32-byte key pushes
+    /// becomes a PQ key push, and the control block drops the internal key,
+    /// keeping the leaf-version byte and the Merkle path (at least one hash:
+    /// depth 1 is the shallowest valid P2MR spend). Every other byte is
+    /// unchanged.
     fn migrated_witness_size(&self, parameter_set: ParameterSet) -> u64 {
         let item = |len: u64| compact_size_len(len) + len;
         let stack: u64 = self
@@ -761,7 +799,9 @@ impl SingleKeyLeafSpend<'_> {
             })
             .sum();
         let public_key = parameter_set.public_key_size();
-        let leaf = self.leaf.len() as u64 - (1 + 32) + push_opcode_len(public_key) + public_key;
+        let keys = self.keys as u64;
+        let leaf = self.leaf.len() as u64 - keys * (1 + 32)
+            + keys * (push_opcode_len(public_key) + public_key);
         // BIP 360 0.12.0 makes a depth-zero P2MR tree anyone-can-spend, so a
         // depth-zero leaf migrates to depth 1: one 32-byte sibling hash.
         let control_block = 1 + 32 * self.merkle_path_hashes.max(1) as u64;
@@ -775,16 +815,13 @@ fn is_schnorr_signature(item: &[u8]) -> bool {
     (64..=65).contains(&item.len())
 }
 
-/// `OP_CHECKSIG` and `OP_CHECKSIGVERIFY`.
+// The tapscript ops that check one signature against one key.
+/// `OP_CHECKSIG`.
 const OP_CHECKSIG: u8 = 0xac;
+/// `OP_CHECKSIGVERIFY`.
 const OP_CHECKSIGVERIFY: u8 = 0xad;
-
-/// Opcodes that check more than one key: `OP_CHECKMULTISIG`,
-/// `OP_CHECKMULTISIGVERIFY` (disabled in tapscript) and `OP_CHECKSIGADD`
-/// (`multi_a`).
-fn is_multi_key_check(opcode: u8) -> bool {
-    matches!(opcode, OP_CHECKMULTISIG | OP_CHECKMULTISIGVERIFY | 0xba)
-}
+/// `OP_CHECKSIGADD`, which `multi_a` uses.
+const OP_CHECKSIGADD: u8 = 0xba;
 
 /// BIP-342's `OP_SUCCESSx` opcodes: one anywhere in a leaf makes it succeed
 /// without running, so no signature is checked.
@@ -795,11 +832,14 @@ fn is_op_success(opcode: u8) -> bool {
     )
 }
 
-/// Reads `witness` as a script-path spend of a **Single-key leaf**: no annex, a
-/// tapscript control block, a leaf whose only signature check is one directly
-/// pushed 32-byte key (no multi-key check, no `OP_SUCCESSx`), and exactly one
-/// Schnorr-signature-sized stack item.
-fn single_key_leaf_spend<'a>(witness: &'a [&'a [u8]]) -> Option<SingleKeyLeafSpend<'a>> {
+/// Reads `witness` as a script-path spend of a **Single-key leaf** or a
+/// **Multi-key leaf**: no annex, a tapscript control block, and a leaf with at
+/// least one `OP_CHECKSIG`, `OP_CHECKSIGVERIFY` or `OP_CHECKSIGADD`, each right
+/// after a direct push of exactly 32 bytes (the key), with no
+/// `OP_CHECKMULTISIG(VERIFY)` (disabled in tapscript) and no `OP_SUCCESSx`.
+/// Every 64 or 65-byte stack item is a signature, and there can't be more of
+/// them than keys: the extra ones would have to be data.
+fn leaf_spend<'a>(witness: &'a [&'a [u8]]) -> Option<LeafSpend<'a>> {
     if without_annex(witness).len() != witness.len() || !is_p2tr_script_path(witness) {
         return None;
     }
@@ -808,30 +848,33 @@ fn single_key_leaf_spend<'a>(witness: &'a [&'a [u8]]) -> Option<SingleKeyLeafSpe
     };
     let ops = read_script_elements(leaf)?;
     let unsupported_opcode = ops.iter().any(|op| {
-        matches!(op, ScriptElement::Opcode(opcode) if is_multi_key_check(*opcode) || is_op_success(*opcode))
+        matches!(op, ScriptElement::Opcode(opcode)
+            if matches!(*opcode, OP_CHECKMULTISIG | OP_CHECKMULTISIGVERIFY) || is_op_success(*opcode))
     });
     if unsupported_opcode {
         return None;
     }
-    let mut checks = ops
+    let check_indices: Vec<usize> = ops
         .iter()
         .enumerate()
-        .filter(|(_, op)| matches!(op, ScriptElement::Opcode(OP_CHECKSIG | OP_CHECKSIGVERIFY)));
-    let (check_index, _) = checks.next()?;
-    let key_pushed_before_check = check_index > 0
-        && matches!(ops[check_index - 1], ScriptElement::DirectPush(key) if key.len() == 32);
-    let one_signature = stack
-        .iter()
-        .filter(|stack_item| is_schnorr_signature(stack_item))
-        .count()
-        == 1;
-    (checks.next().is_none() && key_pushed_before_check && one_signature).then_some(
-        SingleKeyLeafSpend {
-            stack,
-            leaf,
-            merkle_path_hashes: (control_block.len() - 33) / 32,
-        },
-    )
+        .filter(|(_, op)| {
+            matches!(
+                op,
+                ScriptElement::Opcode(OP_CHECKSIG | OP_CHECKSIGVERIFY | OP_CHECKSIGADD)
+            )
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let every_check_has_a_key = check_indices.iter().all(|&index| {
+        index > 0 && matches!(ops[index - 1], ScriptElement::DirectPush(key) if key.len() == 32)
+    });
+    let spend = LeafSpend {
+        stack,
+        leaf,
+        merkle_path_hashes: (control_block.len() - 33) / 32,
+        keys: check_indices.len(),
+    };
+    (spend.keys > 0 && every_check_has_a_key && spend.signatures() <= spend.keys).then_some(spend)
 }
 
 /// One element of a script that may use every push form: a tapscript leaf or a

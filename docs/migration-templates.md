@@ -2,7 +2,7 @@
 
 The exact migrated bytes of every **Migration template**: what each input's scriptSig and witness become, and when the transaction gains the segwit marker and flag. These are the stated assumptions of ADR 0002 written out byte by byte.
 
-This doc is the spec both implementations are written from: `crates/pqweight/src/migration.rs` and the **Second calculation** (`scripts/second-calculation.py`, ticket 21). When they disagree, this doc decides which one is wrong. It was written from the tickets (01, 02, 05, 06 and the pq-migration spec), not from the Rust.
+This doc is the spec both implementations are written from: `crates/pqweight/src/migration.rs` and the **Second calculation** (`scripts/second-calculation.py`, ticket 21). When they disagree, this doc decides which one is wrong. It was written from the tickets (01, 02, 05, 06, 09 and the pq-migration spec), not from the Rust.
 
 ## Sizes
 
@@ -23,7 +23,7 @@ Below, `SIG` is a PQ signature and `PK` a PQ public key: that many bytes, conten
 
 - **Witness**: a compact-size item count, then each item as a compact-size length and its bytes. Compact size is 1 byte below 253, 3 bytes (`fd` + 2) up to 65,535, 5 bytes (`fe` + 4) above.
 - **Push inside a script** (the shortest push): 1 to 75 bytes is one opcode byte; up to 255 is `OP_PUSHDATA1` + 1 length byte; up to 65,535 is `OP_PUSHDATA2` + 2 length bytes. So a `PK` push is `20 <32>` at SLH-DSA-128s and -128f and `4d <2-byte length> <PK>` at ML-DSA and Falcon-512. Every `SIG` is 253 to 65,535 bytes, so its witness length prefix is always 3 bytes.
-- **A script that grows** (multisig, contract, single-key leaf) is rebuilt in full first; its length prefix, as a witness item, comes from its new length.
+- **A script that grows** (multisig, contract, single-key or multi-key leaf) is rebuilt in full first; its length prefix, as a witness item, comes from its new length.
 - **Only the listed bytes change.** Outpoint, sequence, outputs, version and locktime are unchanged.
 
 ## Marker and flag
@@ -85,13 +85,27 @@ Today: no witness; scriptSig `OP_0 <sig_1> … <sig_m> <script push>`, with 33 o
 
 ### P2TR script-path single-key
 
-Today: witness `[stack items…, leaf, control block]`, no annex.
+Today: witness `[stack items…, leaf, control block]`, no annex. The leaf has exactly one signature check: one `OP_CHECKSIG`, `OP_CHECKSIGVERIFY` or `OP_CHECKSIGADD`, right after a direct push of exactly 32 bytes (the key).
 
 - scriptSig: unchanged (empty).
-- Stack items: the one item of 64 or 65 bytes becomes `SIG`. Every other item is unchanged.
-- Leaf: the 32-byte push right before the one `OP_CHECKSIG` or `OP_CHECKSIGVERIFY` becomes a push of `PK`. Every other op and push is unchanged, including other 32-byte pushes.
+- Stack items: an item of 64 or 65 bytes becomes `SIG`. There is at most one. Every other item is unchanged. With none (an empty signature, as in `<key> OP_CHECKSIG OP_NOTIF … OP_ENDIF`), no `SIG` is written, but the leaf's key still becomes `PK`: the key grows whether or not this spend signs with it.
+- Leaf: the 32-byte push right before the one check op becomes a push of `PK`. Every other op and push is unchanged, including other 32-byte pushes.
 - Control block: `33 + 32k` bytes becomes `1 + 32k` bytes for k ≥ 1 (the leaf-version byte plus the unchanged k-level Merkle path; the 32-byte internal key is dropped). At k = 0 it becomes 33 bytes: the leaf-version byte plus one 32-byte sibling hash. BIP 360 0.12.0 (2026-06-18) makes a depth-zero P2MR script tree anyone-can-spend, so depth 1 is the cheapest valid spend. That costs 32 WU per such input.
 - Witness: `[stack items', leaf', control block']`.
+
+### P2TR script-path multi-key
+
+Today: as single-key, but the leaf has two or more signature checks (`OP_CHECKSIG`, `OP_CHECKSIGVERIFY`, `OP_CHECKSIGADD`), each right after a direct push of exactly 32 bytes. This covers `multi_a` (`<key> OP_CHECKSIG <key> OP_CHECKSIGADD … OP_m OP_NUMEQUAL`) and `OP_CHECKSIGVERIFY` chains.
+
+- scriptSig: unchanged (empty).
+- Stack items: every item of 64 or 65 bytes becomes `SIG`. There are at most as many as the leaf has checks. Every other item is unchanged, including the empty items `multi_a` takes for keys that don't sign.
+- Leaf: the 32-byte push right before each check op becomes a push of `PK`. Every other op and push is unchanged.
+- Control block: as single-key.
+- Witness: `[stack items', leaf', control block']`.
+
+Which signature belongs to which key doesn't matter: the size depends only on how many there are.
+
+Worked example, the `p2tr-multi-a` Fixture at ML-DSA-44: `multi_a(2,A,B,C)` signed by 2 of the 3 keys, witness `[<64>, <64>, <empty>, leaf, control block]`. The leaf is `20 <A> ac 20 <B> ba 20 <C> ba 52 9c`, 104 bytes. The control block is 33 bytes (k = 0). leaf' = 104 − 3 × 33 + 3 × (3 + 1,312) = 3,950. control block' = 1 + 32 = 33 (depth 1). Witness = 1 + 2 × (3 + 2,420) + 1 + (3 + 3,950) + (1 + 33) = 8,835. Template weight = 4 × 41 + 8,835 = 8,999.
 
 ### P2WSH contract
 
@@ -176,7 +190,8 @@ How `migrate` and `aggregate` price a real migrated transaction under each Prici
 
 **PQ signatures.** The signature items a template writes, each `SIG` bytes:
 
-- P2WPKH, P2SH-P2WPKH, P2PKH, P2TR key-path, P2TR script-path single-key: one.
+- P2WPKH, P2SH-P2WPKH, P2PKH, P2TR key-path: one.
+- P2TR script-path single-key and multi-key: one per signature it swaps (each 64 or 65-byte stack item). Empty slots count 0, so a single-key leaf spent with an empty signature has none.
 - P2WSH, P2SH-P2WSH and P2SH multisig: m, every signature counts.
 - P2WSH and P2SH-P2WSH contract: one per signature it swaps (each strict-DER stack item).
 - Pay-to-anchor, coinbase: none.

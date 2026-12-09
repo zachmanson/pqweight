@@ -43,7 +43,13 @@ OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKSIGADD = 0xAC, 0xAD, 0xBA
 SIGNATURE_CHECKS = {OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKSIGADD}
 ANNEX_TAG = 0x50
 # Labels pqweight gives to taproot spends; the annex and ticket 18 checks only look at these.
-TAPROOT_LABELS = {"P2TR key-path", "P2TR script-path single-key", "P2TR script-path", "P2TR key-path with annex"}
+TAPROOT_LABELS = {
+    "P2TR key-path",
+    "P2TR script-path single-key",
+    "P2TR script-path multi-key",
+    "P2TR script-path",
+    "P2TR key-path with annex",
+}
 
 
 class Reader:
@@ -250,8 +256,8 @@ def main(binary: str, sample_path: str) -> int:
             elif reason == "P2PK":
                 kind = spent_output_type(item["outpoint"])
                 add(f"P2PK, spent output {kind}", item["weight"])
-            elif spend_type == "P2TR script-path single-key" and not script_path:
-                raise ValueError("single-key template matched without a control block")
+            elif spend_type in ("P2TR script-path single-key", "P2TR script-path multi-key") and not script_path:
+                raise ValueError(f"{spend_type} template matched without a control block")
 
     if total_weight == 0:
         print("no transactions in the sample", file=sys.stderr)

@@ -343,6 +343,126 @@ fn p2tr_dropped_tag_leaf_is_migrated_alongside_a_key_path_input() {
     assert_eq!(total.vsize, 2047);
 }
 
+#[test]
+fn p2tr_multi_a_leaf_swaps_every_key_and_signature_and_keeps_the_empty_slot() {
+    let tx = load_fixture("p2tr-multi-a");
+
+    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+
+    // Regtest witness for tr(NUMS, multi_a(2,A,B,C)) signed by 2 of the 3
+    // keys: [64-byte signature, 64-byte signature, empty, 104-byte leaf
+    // `20 <A> ac 20 <B> ba 20 <C> ba 52 9c`, 33-byte control block]
+    // = 1 + 65 + 65 + 1 + 105 + 34 = 271 bytes.
+    // ML-DSA-44 witness:
+    //   item count 1 (5 items)
+    //   + two signatures: 2 × (3 + 2420) = 4846
+    //   + the empty slot, unchanged: 1
+    //   + leaf: 104 - 3 × 33 (direct key pushes) + 3 × (3 + 1312) (OP_PUSHDATA2
+    //     key pushes) = 3950, plus its 3-byte prefix = 3953
+    //   + control block at depth 1: 33 + 1 = 34
+    //   = 1 + 4846 + 1 + 3953 + 34 = 8835; 164 non-witness + 8835 = 8999 WU.
+    assert_eq!(
+        summaries(&migration.inputs),
+        vec![Summary::Mapped(
+            BaselineSpendType::P2trScriptPathMultiKey,
+            8999
+        )]
+    );
+    // 601 (Oracle) - 271 + 8835 = 9165 WU, vsize ceil(9165 / 4) = 2292.
+    let total = migration.migrated.expect("every input is mapped");
+    assert_eq!(total.weight, 9165);
+    assert_eq!(total.vsize, 2292);
+}
+
+#[test]
+fn mainnet_multi_a_and_checksigverify_chain_leaves_are_migrated_as_multi_key() {
+    // Mainnet 2-of-2 multi_a, both signers: [64, 64, 70-byte leaf `20 <key>
+    // ac 20 <key> ba 52 9c`, 65-byte control block (depth 1)]
+    // = 1 + 65 + 65 + 71 + 66 = 268 bytes.
+    // ML-DSA-44: item count 1 + signatures 2 x 2423 = 4846
+    //   + leaf: 70 - 2 x 33 + 2 x 1315 = 2634, plus its 3-byte prefix = 2637
+    //   + control block: 1 + 32 = 33 (+1 = 34)
+    //   = 7518; 164 + 7518 = 7682 WU.
+    let tx = load_fixture("p2tr-multi-a-mainnet");
+    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    assert_eq!(
+        summaries(&migration.inputs),
+        vec![Summary::Mapped(
+            BaselineSpendType::P2trScriptPathMultiKey,
+            7682
+        )]
+    );
+    // 898 (Oracle) - 268 + 7518 = 8148 WU, vsize ceil(8148 / 4) = 2037.
+    let total = migration.migrated.expect("every input is mapped");
+    assert_eq!((total.weight, total.vsize), (8148, 2037));
+
+    // Mainnet two-key chain, input 0: [64, 64, 135-byte leaf `20 <key> ad
+    // 20 <key> ad 42 <66 bytes>`, 97-byte control block (depth 2)]
+    // = 1 + 65 + 65 + 136 + 98 = 365 bytes.
+    // ML-DSA-44: item count 1 + signatures 4846
+    //   + leaf: 135 - 66 + 2630 = 2699 (the 66-byte push is carried), +3 = 2702
+    //   + control block: 1 + 2 x 32 = 65 (+1 = 66)
+    //   = 7615; 164 + 7615 = 7779 WU.
+    // Inputs 1 and 2 are P2WPKH (witnesses 1 + 73 + 34 = 108 and
+    // 1 + 72 + 34 = 107 bytes), each migrated to 1 + 2423 + 1315 = 3739;
+    // 164 + 3739 = 3903 WU.
+    let tx = load_fixture("p2tr-checksigverify-chain");
+    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    assert_eq!(
+        summaries(&migration.inputs),
+        vec![
+            Summary::Mapped(BaselineSpendType::P2trScriptPathMultiKey, 7779),
+            Summary::Mapped(BaselineSpendType::P2wpkh, 3903),
+            Summary::Mapped(BaselineSpendType::P2wpkh, 3903),
+        ]
+    );
+    // 1670 (Oracle) - 365 - 108 - 107 + 7615 + 2 x 3739 = 16183 WU,
+    // vsize ceil(16183 / 4) = 4046.
+    let total = migration.migrated.expect("every input is mapped");
+    assert_eq!((total.weight, total.vsize), (16183, 4046));
+}
+
+#[test]
+fn p2tr_multi_a_leaf_pushes_each_pq_key_with_the_shortest_push() {
+    let tx = load_fixture("p2tr-multi-a");
+
+    // Same Fixture as above: 164 WU non-witness, item count 1, empty slot 1,
+    // control block at depth 1 = 34. The 104-byte leaf has three 33-byte key
+    // pushes, so 5 other bytes; its length prefix comes from its new length.
+    // SLH-DSA-128s: 32-byte keys keep their direct push, leaf 104 (+1 = 105).
+    //   Signatures 2 x (3 + 7856) = 15718.
+    //   1 + 15718 + 1 + 105 + 34 = 15859; 164 + 15859 = 16023 WU.
+    // Falcon-512: leaf 5 + 3 x (3 + 897) = 2705, now past 252 (+3 = 2708).
+    //   Signatures 2 x (3 + 666) = 1338.
+    //   1 + 1338 + 1 + 2708 + 34 = 4082; 164 + 4082 = 4246 WU.
+    // ML-DSA-65: leaf 5 + 3 x (3 + 1952) = 5870 (+3 = 5873).
+    //   Signatures 2 x 3312 = 6624.
+    //   1 + 6624 + 1 + 5873 + 34 = 12533; 164 + 12533 = 12697 WU.
+    // ML-DSA-87: leaf 5 + 3 x (3 + 2592) = 7790 (+3 = 7793).
+    //   Signatures 2 x 4630 = 9260.
+    //   1 + 9260 + 1 + 7793 + 34 = 17089; 164 + 17089 = 17253 WU.
+    // SLH-DSA-128f: leaf 105. Signatures 2 x (3 + 17088) = 34182.
+    //   1 + 34182 + 1 + 105 + 34 = 34323; 164 + 34323 = 34487 WU.
+    let cases = [
+        (ParameterSet::SlhDsa128s, 16023),
+        (ParameterSet::Falcon512, 4246),
+        (ParameterSet::MlDsa65, 12697),
+        (ParameterSet::MlDsa87, 17253),
+        (ParameterSet::SlhDsa128f, 34487),
+    ];
+    for (parameter_set, expected) in cases {
+        let migration = migrate(&tx, parameter_set).expect("valid transaction");
+        assert_eq!(
+            summaries(&migration.inputs),
+            vec![Summary::Mapped(
+                BaselineSpendType::P2trScriptPathMultiKey,
+                expected
+            )],
+            "{parameter_set:?}"
+        );
+    }
+}
+
 /// A leaf `<32-byte key> OP_CHECKSIG` (34 bytes).
 fn single_key_leaf() -> Vec<u8> {
     let mut leaf = vec![0x20];
@@ -405,7 +525,7 @@ fn p2tr_single_key_leaf_keeps_each_merkle_path_hash_at_32_bytes() {
 }
 
 #[test]
-fn p2tr_script_path_near_misses_of_a_single_key_leaf_are_unmapped() {
+fn p2tr_script_path_leaves_failing_the_key_rule_are_unmapped() {
     let key = [7u8; 32];
     let signature = [1u8; 64];
     let control_block = control_block(0);
@@ -413,28 +533,29 @@ fn p2tr_script_path_near_misses_of_a_single_key_leaf_are_unmapped() {
     let push_key: &[u8] = &[&[0x20][..], &key].concat();
     let checksig: &[u8] = &[0xac];
     let checksigverify: &[u8] = &[0xad];
+    let checksigadd: &[u8] = &[0xba];
 
-    let two_key_chain = leaf(&[push_key, checksigverify, push_key, checksig]);
     let key_from_stack = leaf(&[checksig]);
     let compressed_key = leaf(&[&[0x21, 0x02], &[7u8; 32], checksig]);
     let pushdata1_key = leaf(&[&[0x4c, 0x20], &key, checksig]);
-    // multi_a 1-of-2: <key> CHECKSIG <key> CHECKSIGADD OP_1 OP_NUMEQUAL.
-    let multi_a = leaf(&[push_key, checksig, push_key, &[0xba, 0x51, 0x9c]]);
+    // multi_a whose second key is a 33-byte push: one check op fails the rule.
+    let multi_a_33_byte_key = leaf(&[
+        push_key,
+        checksig,
+        &[0x21, 0x02],
+        &[7u8; 32],
+        checksigadd,
+        &[0x51, 0x9c],
+    ]);
+    // <key> CHECKSIGVERIFY <key> OP_NOP CHECKSIG: a non-push op before a check.
+    let non_push_before_check = leaf(&[push_key, checksigverify, push_key, &[0x61], checksig]);
     let no_check = leaf(&[&[0x51]]);
     let truncated_push = leaf(&[push_key, checksig, &[0x20, 0x00]]);
     // OP_SUCCESS80 anywhere in a tapscript leaf makes it succeed without a signature.
     let op_success = leaf(&[push_key, checksig, &[0x50]]);
-    let single_key = single_key_leaf();
-    let mut wrong_leaf_version = control_block.clone();
-    wrong_leaf_version[0] = 0xc2;
 
     // (name, witness, P2TR script-path is the Unmapped reason)
-    let cases: [(&str, Vec<&[u8]>, bool); 12] = [
-        (
-            "two-key CHECKSIGVERIFY chain",
-            vec![&[], &signature, &two_key_chain, &control_block],
-            true,
-        ),
+    let cases: [(&str, Vec<&[u8]>, bool); 8] = [
         (
             "key taken from the stack",
             vec![&signature, &key, &key_from_stack, &control_block],
@@ -451,8 +572,18 @@ fn p2tr_script_path_near_misses_of_a_single_key_leaf_are_unmapped() {
             true,
         ),
         (
-            "multi_a leaf with one signer",
-            vec![&[], &signature, &multi_a, &control_block],
+            "CHECKSIGADD after a 33-byte push",
+            vec![&[], &signature, &multi_a_33_byte_key, &control_block],
+            true,
+        ),
+        (
+            "non-push op before a check op",
+            vec![
+                &signature,
+                &signature,
+                &non_push_before_check,
+                &control_block,
+            ],
             true,
         ),
         (
@@ -470,19 +601,49 @@ fn p2tr_script_path_near_misses_of_a_single_key_leaf_are_unmapped() {
             vec![&signature, &op_success, &control_block],
             true,
         ),
+    ];
+    assert_unmapped_with_reason(&cases);
+}
+
+#[test]
+fn p2tr_script_path_leaves_with_more_signatures_than_keys_or_another_leaf_version_are_unmapped() {
+    let key = [7u8; 32];
+    let signature = [1u8; 64];
+    let control_block = control_block(0);
+    let push_key: &[u8] = &[&[0x20][..], &key].concat();
+    // <key> CHECKSIGVERIFY <key> CHECKSIG
+    let two_key_chain = [push_key, &[0xad], push_key, &[0xac]].concat();
+    let single_key = single_key_leaf();
+    let mut wrong_leaf_version = control_block.clone();
+    wrong_leaf_version[0] = 0xc2;
+
+    // (name, witness, P2TR script-path is the Unmapped reason)
+    let cases: [(&str, Vec<&[u8]>, bool); 4] = [
         (
-            "two 64-byte stack items",
+            "single-key leaf with two 64-byte stack items",
             vec![&signature, &signature, &single_key, &control_block],
             true,
         ),
         (
-            "empty signature, no 64 or 65-byte item",
-            vec![&[], &single_key, &control_block],
+            "two-key leaf with three 64-byte stack items",
+            vec![
+                &signature,
+                &signature,
+                &signature,
+                &two_key_chain,
+                &control_block,
+            ],
             true,
         ),
         (
-            "63-byte signature",
-            vec![&signature[..63], &single_key, &control_block],
+            "two-key leaf with a 65-byte item beside two signatures",
+            vec![
+                &signature,
+                &[1u8; 65],
+                &signature,
+                &two_key_chain,
+                &control_block,
+            ],
             true,
         ),
         (
@@ -491,15 +652,59 @@ fn p2tr_script_path_near_misses_of_a_single_key_leaf_are_unmapped() {
             false,
         ),
     ];
+    assert_unmapped_with_reason(&cases);
+}
+
+/// Asserts every `(name, witness, P2TR script-path is the reason)` case is
+/// Unmapped, with the P2TR script-path reason exactly when the flag says so.
+fn assert_unmapped_with_reason(cases: &[(&str, Vec<&[u8]>, bool)]) {
     for (name, witness, is_script_path_reason) in cases {
-        let reason = unmapped_reason(&segwit_tx(&[], &witness));
+        let reason = unmapped_reason(&segwit_tx(&[], witness));
         assert!(reason.is_some(), "{name}: must be Unmapped");
         assert_eq!(
             reason == Some(UnmappedReason::P2trScriptPath),
-            is_script_path_reason,
+            *is_script_path_reason,
             "{name}: reason {reason:?}"
         );
     }
+}
+
+#[test]
+fn p2tr_single_key_leaf_with_an_empty_signature_is_mapped_because_its_key_grows() {
+    // `<key> CHECKSIG NOTIF OP_1 ENDIF` (37 bytes) spent with an empty
+    // signature: no signature is present, but the key in the leaf still grows
+    // (ticket 09, decision 4; as P2WSH contracts, ticket 06 decision 5).
+    let mut leaf = single_key_leaf();
+    leaf.extend_from_slice(&[0x64, 0x51, 0x68]);
+    let control_block = control_block(0);
+    let tx = segwit_tx(&[], &[&[], &leaf, &control_block]);
+
+    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+
+    // Today's witness: 1 + 1 (empty) + 38 + 34 = 74.
+    // ML-DSA-44: item count 1 + empty item 1
+    //   + leaf: 37 - 33 + 1315 = 1319, plus its 3-byte prefix = 1322
+    //   + control block at depth 1: 34
+    //   = 1358; 164 + 1358 = 1522 WU.
+    assert_eq!(
+        summaries(&migration.inputs),
+        vec![Summary::Mapped(
+            BaselineSpendType::P2trScriptPathSingleKey,
+            1522
+        )]
+    );
+    // Migrated transaction: stripped = version 4 + input count 1 + input 41
+    // + output count 1 + output 9 + locktime 4 = 60; total = 60 + marker and
+    // flag 2 + witness 1358 = 1420. Weight 3 x 60 + 1420 = 1600, vsize 400.
+    // No PQ signature, so (b) and (c) equal today and pqdata is empty.
+    assert_eq!(
+        regime_weights(&tx),
+        vec![
+            Some((1600, 400, 0)),
+            Some((1600, 400, 0)),
+            Some((1600, 400, 0))
+        ]
+    );
 }
 
 #[test]
@@ -1782,6 +1987,34 @@ fn p2tr_single_key_leaf_inputs_state_that_outputs_commit_to_the_merkle_root_with
 }
 
 #[test]
+fn p2tr_leaf_inputs_state_how_keys_and_signatures_are_recognized() {
+    // Ticket 09, decision 10: both leaf types state the recognition rule, and a
+    // multi-key leaf also states the control-block rule single-key does.
+    for fixture in ["p2tr-scriptpath", "p2tr-multi-a"] {
+        let migration =
+            migrate(&load_fixture(fixture), ParameterSet::MlDsa44).expect("valid transaction");
+
+        let assumptions = &migration.assumptions;
+        assert!(
+            mentions(
+                assumptions,
+                &[
+                    "P2TR script-path leaf",
+                    "32-byte push directly before",
+                    "CHECKSIGADD",
+                    "64 or 65-byte stack item is a signature"
+                ]
+            ),
+            "{fixture}: {assumptions:?}"
+        );
+        assert!(
+            mentions(assumptions, &["Merkle root", "no internal key"]),
+            "{fixture}: {assumptions:?}"
+        );
+    }
+}
+
+#[test]
 fn p2wsh_contract_inputs_state_the_script_limit_and_how_keys_and_signatures_are_recognized() {
     let tx = load_fixture("p2wsh-contract-claim");
 
@@ -2297,6 +2530,23 @@ fn multisig_spend_counts_every_pq_signature_under_each_regime() {
             Some((9129, 2283, 0)),
             Some((7516, 1879, 0)),
             Some((4283, 1071, 4846)),
+        ]
+    );
+}
+
+#[test]
+fn multi_a_spend_counts_only_the_signatures_present_under_each_regime() {
+    // p2tr-multi-a Fixture at ML-DSA-44: migrated weight 9,165 today, two
+    // signatures (the empty slot counts 0), 4,840 bytes.
+    // (b) 9,165 - 4,840 + ceil(4 x 4,840 / 6) = 9,165 - 4,840 + 3,227 = 7,552.
+    // (c) 9,165 - 2 x 2,423 = 4,319; the item count goes 5 -> 3. pqdata
+    // 2 x 2,423 = 4,846.
+    assert_eq!(
+        regime_weights(&load_fixture("p2tr-multi-a")),
+        vec![
+            Some((9165, 2292, 0)),
+            Some((7552, 1888, 0)),
+            Some((4319, 1080, 4846)),
         ]
     );
 }

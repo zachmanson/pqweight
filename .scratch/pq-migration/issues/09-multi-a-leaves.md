@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: done
 
 # multi_a and other multi-key tapscript leaves
 
@@ -82,3 +82,15 @@ Tickets 02, 05 and 06 (Out of Scope), ticket 07 decision 1.
 **2026-09-28, triage: stays in the backlog.** Multi-key leaves are 0.29% of Input weight in the April to June sample, under ticket 08's 0.5% threshold. Pick it up when a Coverage sample puts them over 0.5%.
 
 **2026-12-08, grilled: ready-for-agent.** Picked up under the bar on purpose, see decision 1.
+
+**2026-12-09, implemented: done.**
+
+- Refactor commit first (decision 11): `LeafOp`/`read_leaf_ops` became `ScriptElement`/`read_script_elements`.
+- `single_key_leaf_spend` became `leaf_spend` → `LeafSpend { keys, .. }`, labelled by key count (= check ops). New `BaselineSpendType::P2trScriptPathMultiKey`, CLI label `P2TR script-path multi-key`, assumption `P2TR_LEAF_ASSUMPTION` printed for both leaf types.
+- Fixtures: `p2tr-multi-a` (regtest, `record-fixtures.ps1 -Only p2tr-multi-a`), `p2tr-multi-a-mainnet` (tx 411abde3…, block 951400), `p2tr-checksigverify-chain` (tx 46300e6f…, block 968211).
+- Acceptance 2: September is 100% mapped. April to June maps 115 of 134; **19 stay Unmapped** (16,972 WU, 0.07%), all one protocol's leaf `… <32> DUP HASH256 <32> EQUALVERIFY CHECKSIGVERIFY <32> CHECKSIGVERIFY …`, whose first key is not directly before its check op (decision 2, out of scope). Details in `docs/coverage/2026-q2-sample.md`, "After ticket 09".
+- Every `multi_a` in the sample is 2-of-2 with both signers, so the regtest Fixture is the only one with an empty slot. No empty-signature `NOTIF` leaf appeared in either sample: that case has only a hand-built unit test, and the Second calculation's zero-signature path is never exercised in CI.
+- A 63-byte stack item beside a single-key leaf used to be an Unmapped near-miss; it now maps with 0 signatures (decisions 3 and 4 together).
+- Acceptance 4: Second calculation 0 mismatches on Fixtures, `--table` and both samples at all six parameter sets.
+- `shape-census.py` and README also learned the new label.
+- Code review (Standards + Spec): fixed the `CONTEXT.md` Single-key leaf entry (a lone `CHECKSIGADD` counts, per decision 5), a hand-derived expected weight in the `NOTIF` test, per-const doc comments. Left: the repeated `SingleKey | MultiKey` match arms (exhaustive matches need both anyway), `keys` field name, `×`/`x` notation, the duplicated `CHECKMULTISIG(VERIFY)` check.

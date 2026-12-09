@@ -1,0 +1,10 @@
+{
+    "description": "Mainnet Taproot script-path spend of a two-key chain leaf (<key> OP_CHECKSIGVERIFY <key> OP_CHECKSIGVERIFY <66-byte push>) at depth 2 as input 0, and two P2WPKH spends as inputs 1 and 2. Tx 46300e6f52d5f638ad125e9e8dc4d6196af648eb84b2d93a6c298b9da8ff11f3, block 968211",
+    "oracle": {
+        "weight": 1670,
+        "vsize": 418,
+        "size": 854
+    },
+    "core_version": "Satoshi:31.1.0",
+    "recorded_by": "bitcoin-tx -json (mainnet transaction added by hand)"
+}

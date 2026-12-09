@@ -447,6 +447,44 @@ fn migrate_command_names_a_p2tr_single_key_leaf_input_and_states_its_output_assu
 }
 
 #[test]
+fn migrate_command_names_a_p2tr_multi_key_leaf_input_and_states_how_its_leaf_is_read() {
+    let fx = fixture("p2tr-multi-a");
+
+    let output = run(&["migrate", "--scheme", "ml-dsa-44", &fx.hex], None);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    // Template weight hand-derived in pqweight::tests::migrate::
+    // p2tr_multi_a_leaf_swaps_every_key_and_signature_and_keeps_the_empty_slot.
+    let line = input_line(&text, 0);
+    assert!(line.contains("P2TR script-path multi-key"), "{text}");
+    assert!(line.contains("-> 8,999 WU"), "{text}");
+    assert!(
+        text.contains("every 32-byte push directly before CHECKSIG, CHECKSIGVERIFY or CHECKSIGADD is a public key"),
+        "{text}"
+    );
+
+    let output = run(
+        &["migrate", "--scheme", "ml-dsa-44", "--json", &fx.hex],
+        None,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    assert_eq!(
+        json["inputs"][0]["spend_type"],
+        "P2TR script-path multi-key"
+    );
+    assert!(json["inputs"][0].get("threshold").is_none(), "{json}");
+    let assumptions = json["assumptions"].as_array().unwrap();
+    assert!(
+        assumptions
+            .iter()
+            .any(|a| a.as_str().unwrap().contains("CHECKSIGADD")),
+        "{json}"
+    );
+}
+
+#[test]
 fn migrate_and_aggregate_explain_why_a_p2pk_spend_is_unmapped() {
     let p2pk = fixture("p2pk");
 

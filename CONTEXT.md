@@ -92,7 +92,7 @@ The kind of spend a real input performs today, such as P2WPKH, P2TR key-path, P2
 _Avoid_: Script type, address type
 
 **Single-key leaf**:
-A tapscript leaf (version `0xc0`) whose only signature check is one 32-byte key pushed right before `OP_CHECKSIG` or `OP_CHECKSIGVERIFY`, spent with at most one 64 or 65-byte stack item (none when the check is given an empty signature). Every other op and data push, such as an inscription envelope, is carried unchanged by its Migration template.
+A tapscript leaf (version `0xc0`) whose only signature check is one 32-byte key pushed right before `OP_CHECKSIG`, `OP_CHECKSIGVERIFY` or `OP_CHECKSIGADD`, spent with at most one 64 or 65-byte stack item (none when the check is given an empty signature). Every other op and data push, such as an inscription envelope, is carried unchanged by its Migration template.
 _Avoid_: inscription leaf, pk leaf
 
 **Multi-key leaf**:

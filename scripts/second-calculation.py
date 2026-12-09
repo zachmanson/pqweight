@@ -66,7 +66,7 @@ PARAMETER_SETS = {
 }
 
 OP_0, OP_PUSHDATA1, OP_PUSHDATA2, OP_PUSHDATA4 = 0x00, 0x4C, 0x4D, 0x4E
-OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKMULTISIG = 0xAC, 0xAD, 0xAE
+OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKMULTISIG, OP_CHECKSIGADD = 0xAC, 0xAD, 0xAE, 0xBA
 
 # No-op template with no arithmetic to catch; no Fixture records one (ticket 21, decision 9).
 ALLOWED_UNCOMPARED = {"pay-to-anchor"}
@@ -237,19 +237,23 @@ def migrate_contract(witness: list[bytes], sig: bytes, pk: bytes) -> list[bytes]
     return new_stack + [new_script]
 
 
-def migrate_single_key_leaf(witness: list[bytes], sig: bytes, pk: bytes) -> list[bytes]:
+def migrate_leaf(witness: list[bytes], sig: bytes, pk: bytes, multi_key: bool) -> list[bytes]:
+    """P2TR script-path single-key (one check op) or multi-key (two or more)."""
     *stack, leaf, control_block = witness
-    signature_items = [i for i, item in enumerate(stack) if len(item) in (64, 65)]
-    if len(signature_items) != 1:
-        raise ValueError(f"{len(signature_items)} stack items of 64 or 65 bytes, expected 1")
-    new_stack = [sig if i == signature_items[0] else item for i, item in enumerate(stack)]
-
     ops = script_ops(leaf)
-    checks = [i for i, (op, _, _) in enumerate(ops) if op in (OP_CHECKSIG, OP_CHECKSIGVERIFY)]
-    if len(checks) != 1 or checks[0] == 0 or ops[checks[0] - 1][2] is None or len(ops[checks[0] - 1][2]) != 32:
-        raise ValueError("leaf is not a single-key leaf")
-    key_index = checks[0] - 1
-    new_leaf = b"".join(push(pk) if i == key_index else raw for i, (_, raw, _) in enumerate(ops))
+    checks = [i for i, (op, _, _) in enumerate(ops) if op in (OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKSIGADD)]
+    if (len(checks) >= 2) != multi_key or not checks:
+        raise ValueError(f"leaf has {len(checks)} signature checks")
+    for i in checks:
+        if i == 0 or not 0x01 <= ops[i - 1][0] <= 0x4B or len(ops[i - 1][2]) != 32:
+            raise ValueError("a signature check is not right after a direct 32-byte push")
+    key_indices = {i - 1 for i in checks}
+    new_leaf = b"".join(push(pk) if i in key_indices else raw for i, (_, raw, _) in enumerate(ops))
+
+    signatures = sum(len(item) in (64, 65) for item in stack)
+    if signatures > len(checks):
+        raise ValueError(f"{signatures} stack items of 64 or 65 bytes, more than {len(checks)} checks")
+    new_stack = [sig if len(item) in (64, 65) else item for item in stack]
 
     if (len(control_block) - 33) % 32 != 0:
         raise ValueError(f"control block of {len(control_block)} bytes")
@@ -294,7 +298,11 @@ TEMPLATES = {
     ),
     "P2TR script-path single-key": lambda script_sig, witness, spend, sig, pk: (
         script_sig,
-        migrate_single_key_leaf(witness, sig, pk),
+        migrate_leaf(witness, sig, pk, multi_key=False),
+    ),
+    "P2TR script-path multi-key": lambda script_sig, witness, spend, sig, pk: (
+        script_sig,
+        migrate_leaf(witness, sig, pk, multi_key=True),
     ),
     "P2WSH contract": lambda script_sig, witness, spend, sig, pk: (script_sig, migrate_contract(witness, sig, pk)),
     "P2SH-P2WSH contract": lambda script_sig, witness, spend, sig, pk: (

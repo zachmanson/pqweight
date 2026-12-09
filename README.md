@@ -233,9 +233,9 @@ pqweight table --json | jq '.rows[0]'
 
 ## What's covered
 
-Mapped spend types: P2WPKH, P2SH-P2WPKH, P2PKH, P2TR key-path, P2TR script-path single-key leaves, P2WSH / P2SH-P2WSH / P2SH multisig (any m-of-n), P2WSH / P2SH-P2WSH contract scripts (hashlocks, timelocks, Lightning), pay-to-anchor, and coinbase.
+Mapped spend types: P2WPKH, P2SH-P2WPKH, P2PKH, P2TR key-path, P2TR script-path single-key and multi-key leaves (including `multi_a`), P2WSH / P2SH-P2WSH / P2SH multisig (any m-of-n), P2WSH / P2SH-P2WSH contract scripts (hashlocks, timelocks, Lightning), pay-to-anchor, and coinbase.
 
-Unmapped (reported, not guessed at): P2PK, bare multisig, other P2TR script-path leaves, P2TR key-path with an annex, other legacy and P2SH scripts, and anything unrecognized.
+Unmapped (reported, not guessed at): P2PK, bare multisig, other P2TR script-path leaves (such as a key not pushed right before its signature check), P2TR key-path with an annex, other legacy and P2SH scripts, and anything unrecognized.
 
 ## Using the library
 

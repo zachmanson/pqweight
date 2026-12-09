@@ -8,7 +8,7 @@
   fixtures directory. Not run in CI: fixtures are committed so CI never needs a node.
 
   Covers P2PKH, P2WPKH, P2SH-P2WPKH, P2WSH, P2SH and P2SH-P2WSH 2-of-3 multisig,
-  P2WSH, P2SH and P2SH-P2WSH single-key (non-multisig) scripts, P2TR key-path and a coinbase. P2TR script-path, annex and large mainnet transactions are added by hand.
+  P2WSH, P2SH and P2SH-P2WSH single-key (non-multisig) scripts, P2TR key-path, P2TR script-path single-key and multi_a leaves, and a coinbase. Other P2TR script-path leaves, annex and large mainnet transactions are added by hand.
 
   Every run uses fresh keys, so signatures can change length by a byte and shift the
   hand-derived numbers in tests. Pass -Only to write just the fixtures you need.
@@ -135,6 +135,8 @@ try {
     # BIP-341's provably unspendable internal key, so only the script path can spend.
     $nums = '50929b74c1a04954b78b4b6035e97a5e078a5a0f28ec96d547bfee9ace803ac0'
     $scriptPathAddress = Import-PrivateDescriptor "tr($nums,pk($base/13/0))"
+    # multi_a 2-of-3 leaf: the wallet signs with 2 keys and leaves one slot empty.
+    $multiAAddress = Import-PrivateDescriptor "tr($nums,multi_a(2,$base/23/0,$base/24/0,$base/25/0))"
     # Single-key scripts: the simplest script spends that are not multisig.
     $p2wshPkAddress = Import-PrivateDescriptor "wsh(pk($base/20/0))"
     $p2shPkAddress = Import-PrivateDescriptor "sh(pk($base/21/0))"
@@ -151,7 +153,8 @@ try {
         @{ Name = 'p2sh-pk'; Description = 'Legacy P2SH single-key script (non-multisig) spend, 1 input, 1 output'; Address = $p2shPkAddress },
         @{ Name = 'p2sh-p2wsh-pk'; Description = 'Wrapped segwit P2SH-P2WSH single-key script (non-multisig) spend, 1 input, 1 output'; Address = $p2shP2wshPkAddress },
         @{ Name = 'p2tr-keypath'; Description = 'Taproot key-path spend, 1 input, 1 output';             Address = (Invoke-Rpc 'getnewaddress' @('address_type=bech32m')).Trim() },
-        @{ Name = 'p2tr-scriptpath'; Description = 'Taproot script-path spend (single pk leaf, unspendable internal key), 1 input, 1 output'; Address = $scriptPathAddress }
+        @{ Name = 'p2tr-scriptpath'; Description = 'Taproot script-path spend (single pk leaf, unspendable internal key), 1 input, 1 output'; Address = $scriptPathAddress },
+        @{ Name = 'p2tr-multi-a'; Description = 'Taproot script-path spend of a multi_a(2,A,B,C) leaf signed by 2 of the 3 keys (one empty slot), unspendable internal key, 1 input, 1 output'; Address = $multiAAddress }
     )
 
     # One funding transaction pays every address. Separate sends could spend each other's

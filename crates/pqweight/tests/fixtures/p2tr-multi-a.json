@@ -1,0 +1,10 @@
+{
+    "description":  "Taproot script-path spend of a multi_a(2,A,B,C) leaf signed by 2 of the 3 keys (one empty slot), unspendable internal key, 1 input, 1 output",
+    "oracle":  {
+                   "weight":  601,
+                   "vsize":  151,
+                   "size":  355
+               },
+    "core_version":  "Satoshi:31.1.0",
+    "recorded_by":  "scripts/record-fixtures.ps1"
+}
