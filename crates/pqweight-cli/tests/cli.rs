@@ -140,9 +140,9 @@ fn migrate_command_prints_the_migrated_total_and_assumptions() {
     // Weights hand-derived the same way as
     // pqweight::tests::migrate::p2wpkh_input_is_migrated_to_an_ml_dsa_44_witness.
     // Columns: today, post-quantum.
-    assert_eq!(row_after(&text, "weight (WU)"), ["436", "4,069"], "{text}");
-    assert_eq!(row_after(&text, "vsize (vB)"), ["109", "1,018"], "{text}");
-    // 4069 / 436 = 9.33.
+    assert_eq!(row_after(&text, "weight (WU)"), ["437", "4,069"], "{text}");
+    assert_eq!(row_after(&text, "vsize (vB)"), ["110", "1,018"], "{text}");
+    // 4069 / 437 = 9.31.
     assert_eq!(
         text.lines().next(),
         Some("ml-dsa-44: 9.3x the weight"),
@@ -233,9 +233,9 @@ fn migrate_command_json_reports_the_baseline_transaction_and_each_input_baseline
         mapped["baseline"]["stripped_size"],
         (fx.weight - fx.size) / 3
     );
-    // Input weights as in the library's breakdown test: P2WPKH 270, P2TR
+    // Input weights as in the library's breakdown test: P2WPKH 271, P2TR
     // key-path with annex 234.
-    assert_eq!(mapped["inputs"][0]["baseline_weight"], 270);
+    assert_eq!(mapped["inputs"][0]["baseline_weight"], 271);
     let unmapped: serde_json::Value = serde_json::from_str(&stdout(&unmapped)).expect("valid JSON");
     assert_eq!(unmapped["inputs"][0]["baseline_weight"], 234);
     assert_eq!(unmapped["baseline"]["weight"], annex.weight);
@@ -582,21 +582,21 @@ fn aggregate_command_prints_a_breakdown_by_spend_type_and_unmapped_reason() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
-    // Input weights from the library's breakdown test: P2WPKH 270 each (template
-    // 3903 each), P2TR key-path with annex 234. 540 / 774 = 69.8%,
-    // 234 / 774 = 30.2%.
+    // Input weights from the library's breakdown test: P2WPKH 271 each (template
+    // 3903 each), P2TR key-path with annex 234. 542 / 776 = 69.8%,
+    // 234 / 776 = 30.2%.
     // Columns: inputs, % inputs, today WU, % today, post-quantum WU, added WU,
-    // % added (of all Added weight). 2 x (3903 - 270) = 7266 added.
+    // % added (of all Added weight). 2 x (3903 - 271) = 7264 added.
     assert_eq!(
         row_after(&text, "P2WPKH"),
-        ["2", "66.7%", "540", "69.8%", "7,806", "7,266", "100.0%"]
+        ["2", "66.7%", "542", "69.8%", "7,806", "7,264", "100.0%"]
     );
     assert_eq!(
         row_after(&text, "P2TR key-path with annex"),
         ["1", "33.3%", "234", "30.2%", "-", "-", "-"]
     );
-    // The partially mapped transaction's Oracle weight, 400 of 436 + 400 + 436
-    // = 1272 baseline weight, is 31.4%.
+    // The partially mapped transaction's Oracle weight, 400 of 437 + 400 + 437
+    // = 1274 baseline weight, is 31.4%.
     assert!(
         text.contains("partially mapped baseline weight: 400 (31.4% of baseline)"),
         "{text}"
@@ -731,9 +731,9 @@ fn aggregate_command_sorts_mapped_breakdown_rows_by_added_weight() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
-    // Input weights: P2WPKH 270 -> 3903 (3633 added), P2TR key-path 41 x 4 +
+    // Input weights: P2WPKH 271 -> 3903 (3632 added), P2TR key-path 41 x 4 +
     // witness 1 + (1 + 64) = 230 -> 3903 (3673 added), P2TR key-path with annex
-    // Unmapped at 234. 734 baseline Input weight, 7306 Added weight in all.
+    // Unmapped at 234. 735 baseline Input weight, 7305 Added weight in all.
     // P2WPKH is larger today but P2TR key-path adds more, so it comes first.
     assert_eq!(
         row_after(&text, "P2TR key-path"),
@@ -741,11 +741,11 @@ fn aggregate_command_sorts_mapped_breakdown_rows_by_added_weight() {
     );
     assert_eq!(
         row_after(&text, "P2WPKH"),
-        ["1", "33.3%", "270", "36.8%", "3,903", "3,633", "49.7%"]
+        ["1", "33.3%", "271", "36.9%", "3,903", "3,632", "49.7%"]
     );
     assert_eq!(
         row_after(&text, "P2TR key-path with annex"),
-        ["1", "33.3%", "234", "31.9%", "-", "-", "-"]
+        ["1", "33.3%", "234", "31.8%", "-", "-", "-"]
     );
     let position = |label: &str| {
         text.lines()
@@ -762,7 +762,7 @@ fn migrate_command_names_the_key_exposure_of_every_input() {
     let cases = [
         (
             "p2wpkh",
-            "P2WPKH  270 -> 3,903 WU  key: Hashed until spend",
+            "P2WPKH  271 -> 3,903 WU  key: Hashed until spend",
             "Hashed until spend",
         ),
         (
@@ -808,11 +808,11 @@ fn aggregate_command_prints_added_weight_by_key_exposure() {
     let text = stdout(&output);
     // Columns: mapped, today WU, post-quantum WU, added WU, % added (of all
     // Added weight), unmapped, unmapped WU (their baseline Input weight).
-    // P2WPKH: 2 x 270 = 540 today, 2 x 3903 = 7806 migrated, 7266 added: all of it.
+    // P2WPKH: 2 x 271 = 542 today, 2 x 3903 = 7806 migrated, 7264 added: all of it.
     // P2TR key-path with annex: Unmapped, 234.
     assert_eq!(
         row_after(&text, "Hashed until spend"),
-        ["2", "540", "7,806", "7,266", "100.0%", "0", "0"]
+        ["2", "542", "7,806", "7,264", "100.0%", "0", "0"]
     );
     assert_eq!(
         row_after(&text, "Exposed in output"),
@@ -963,10 +963,10 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
         ),
     );
 
-    // Oracle weight/vsize: p2wpkh 436/109, p2tr-keypath 396/99,
+    // Oracle weight/vsize: p2wpkh 437/110, p2tr-keypath 396/99,
     // p2tr-keypath-annex 400/100 (partially mapped). Migrated: 4069/1018 for
     // each of the first two (see migrate_command_prints_the_migrated_total_and_assumptions).
-    // Fees at 1.5 sat/vB, rounded up per transaction: 164 + 149 + 150 = 463
+    // Fees at 1.5 sat/vB, rounded up per transaction: 165 + 149 + 150 = 464
     // today, 1527 + 1527 = 3054 migrated. Input weights as in
     // aggregate_command_sorts_mapped_breakdown_rows_by_added_weight.
     // Regimes: each migrated transaction is 4069/1018 (a), 3263/816 (b),
@@ -986,10 +986,10 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
             "fee_rate": 1.5,
             "counts": {"parsed": 3, "fully_mapped": 2, "partially_mapped": 1,
                        "unmapped_inputs": 1, "parse_errors": 1},
-            "baseline": {"weight": 1232, "vsize": 308},
+            "baseline": {"weight": 1233, "vsize": 309},
             "migrated": {"weight": 8138, "vsize": 2036},
             "partially_mapped": {"weight": 400, "vsize": 100},
-            "fee": {"baseline": 463, "migrated": 3054},
+            "fee": {"baseline": 464, "migrated": 3054},
             "regimes": [
                 {"regime": "today", "weight": 8138, "vsize": 2036, "pqdata_bytes": 0,
                  "fee": 3054, "blocks_needed": 0.002_034_5},
@@ -1004,7 +1004,7 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
                  "baseline_weight": 230, "migrated_weight": 3903, "added_weight": 3673},
                 {"status": "mapped", "spend_type": "P2WPKH",
                  "key_exposure": "Hashed until spend", "inputs": 1,
-                 "baseline_weight": 270, "migrated_weight": 3903, "added_weight": 3633},
+                 "baseline_weight": 271, "migrated_weight": 3903, "added_weight": 3632},
                 {"status": "unmapped", "reason": "P2TR key-path with annex",
                  "key_exposure": "Exposed in output", "inputs": 1, "baseline_weight": 234},
             ],
@@ -1013,7 +1013,7 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
                  "baseline_weight": 230, "migrated_weight": 3903, "added_weight": 3673,
                  "unmapped_inputs": 1, "unmapped_baseline_weight": 234},
                 {"key_exposure": "Hashed until spend", "mapped_inputs": 1,
-                 "baseline_weight": 270, "migrated_weight": 3903, "added_weight": 3633,
+                 "baseline_weight": 271, "migrated_weight": 3903, "added_weight": 3632,
                  "unmapped_inputs": 0, "unmapped_baseline_weight": 0},
                 {"key_exposure": "No key", "mapped_inputs": 0,
                  "baseline_weight": 0, "migrated_weight": 0, "added_weight": 0,

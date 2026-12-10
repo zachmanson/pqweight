@@ -274,7 +274,7 @@ python scripts/second-calculation.py target/debug/pqweight --fixtures crates/pqw
 
 It rebuilds every mapped input's migrated bytes from [docs/migration-templates.md](docs/migration-templates.md) alone (not from the Rust) and checks pqweight's migrated weights on every Fixture at all six parameter sets. Agreement means the code matches the stated templates, not that the templates are right. Stdlib-only Python 3.
 
-Weight tests run against **fixtures** in `crates/pqweight/tests/fixtures/`: signed transactions (mostly built on a throwaway regtest node, a few taken from mainnet) with the `weight` and `vsize` Bitcoin Core reported for them. Fixtures are committed, so CI never needs a node. To re-record them you need a local Bitcoin Core; see `scripts/record-fixtures.ps1`. The snapshot Fixture (`tests/fixtures/snapshot/`, a regtest UTXO snapshot with `gettxout` for every coin) is recorded by `scripts/record-snapshot-fixture.ps1`.
+Weight tests run against **fixtures** in `crates/pqweight/tests/fixtures/`: signed transactions (mostly built on a throwaway regtest node, a few taken from mainnet) with the `weight` and `vsize` Bitcoin Core reported for them, and the scriptPubKey of every output they spend (Core's for regtest Fixtures, the explorer's for mainnet ones), which the **Prevout check** tests each input's classification against. Fixtures are committed, so CI never needs a node. To re-record them you need a local Bitcoin Core; see `scripts/record-fixtures.ps1`. The snapshot Fixture (`tests/fixtures/snapshot/`, a regtest UTXO snapshot with `gettxout` for every coin) is recorded by `scripts/record-snapshot-fixture.ps1`.
 
 ## License
 

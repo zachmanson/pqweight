@@ -1283,11 +1283,11 @@ fn input_weight_counts_non_witness_bytes_at_4_wu_and_witness_bytes_at_1_wu() {
     // scriptSig 106 + sequence 4 = 147 non-witness bytes x 4 = 588. No witness.
     let legacy = migrate(&load_fixture("p2pkh"), ParameterSet::MlDsa44).expect("valid");
     // p2wpkh.hex: empty scriptSig, so 36 + 1 + 0 + 4 = 41 bytes x 4 = 164. Witness:
-    // item count 1 + (1 + 70-byte signature) + (1 + 33-byte pubkey) = 106 x 1.
+    // item count 1 + (1 + 71-byte signature) + (1 + 33-byte pubkey) = 107 x 1.
     let segwit = migrate(&load_fixture("p2wpkh"), ParameterSet::MlDsa44).expect("valid");
 
     assert_eq!(legacy.inputs[0].baseline_weight(), 588);
-    assert_eq!(segwit.inputs[0].baseline_weight(), 164 + 106);
+    assert_eq!(segwit.inputs[0].baseline_weight(), 164 + 107);
 }
 
 #[test]

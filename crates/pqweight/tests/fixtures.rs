@@ -2,7 +2,8 @@
 //! parser, `rust-bitcoin` (dev-dependency only) and the Oracle (Bitcoin Core).
 //!
 //! A Fixture is `<name>.hex` (raw transaction) plus `<name>.json` (the Oracle's
-//! weight and vsize, recorded by `scripts/record-fixtures.ps1`). Adding a Fixture
+//! weight and vsize, recorded by `scripts/record-fixtures.ps1`, and the
+//! `prevouts` the Prevout check in `prevout_check.rs` reads). Adding a Fixture
 //! means dropping two files into `tests/fixtures/`; no test code changes.
 
 mod common;

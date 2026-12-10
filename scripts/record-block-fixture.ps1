@@ -9,7 +9,8 @@
   Core add a witness commitment to the coinbase.
 
   The Oracle is Bitcoin Core: `getblock <hash> 0` for the bytes, and `getblock <hash> 1`
-  for the hash, merkle root, weight, sizes, transaction count and txids. Writes
+  for the hash, merkle root, weight, sizes, transaction count and txids, and
+  `getblock <hash> 3` for the scriptPubKey of every output each transaction spends. Writes
   regtest-block.hex and regtest-block.json to the block fixtures directory, which is kept
   apart from the transaction Fixtures so their loops don't pick it up. Not run in CI.
 
@@ -113,6 +114,13 @@ try {
     $block = Invoke-RpcJson 'getblock' @("blockhash=$blockHash", 'verbosity=1') -NoWallet
     if ($block.nTx -ne 3) { throw "expected 3 transactions, Core mined $($block.nTx)" }
     if (($legacyTxid -notin $block.tx) -or ($segwitTxid -notin $block.tx)) { throw 'the block is missing a spend' }
+    # The scriptPubKey of every output each transaction spends, in block and input order
+    # ($null for the coinbase input), from Core's verbosity-3 view. The Prevout check
+    # tests classification against these.
+    $withPrevouts = Invoke-RpcJson 'getblock' @("blockhash=$blockHash", 'verbosity=3') -NoWallet
+    $prevouts = @($withPrevouts.tx | ForEach-Object {
+        , @($_.vin | ForEach-Object { if ($_.coinbase) { $null } else { $_.prevout.scriptPubKey.hex } })
+    })
 
     $meta = [ordered]@{
         description  = 'Regtest block: coinbase with witness commitment, one legacy P2PKH spend and one P2WPKH spend (3 transactions, so the merkle tree duplicates a hash)'
@@ -125,6 +133,7 @@ try {
             nTx          = [int]$block.nTx
             tx           = @($block.tx)
         }
+        prevouts     = $prevouts
         core_version = $coreVersion
         recorded_by  = 'scripts/record-block-fixture.ps1'
     }

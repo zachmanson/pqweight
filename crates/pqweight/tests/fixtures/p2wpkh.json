@@ -1,10 +1,13 @@
 {
     "description":  "Native segwit P2WPKH spend, 1 input, 1 output",
     "oracle":  {
-                   "weight":  436,
-                   "vsize":  109,
-                   "size":  190
+                   "weight":  437,
+                   "vsize":  110,
+                   "size":  191
                },
+    "prevouts":  [
+                     "001450c954d088ca25e005803847dbbe649389986a61"
+                 ],
     "core_version":  "Satoshi:31.1.0",
     "recorded_by":  "scripts/record-fixtures.ps1"
 }

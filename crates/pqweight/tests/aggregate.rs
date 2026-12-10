@@ -70,7 +70,7 @@ fn fixture_hex(name: &str) -> String {
 
 #[test]
 fn baseline_and_migrated_totals_are_summed_across_two_fixtures() {
-    // p2wpkh: Oracle baseline weight 436, vsize 109. Migrated (ML-DSA-44):
+    // p2wpkh: Oracle baseline weight 437, vsize 110. Migrated (ML-DSA-44):
     // weight 4069, vsize 1018 (see migrate.rs::p2wpkh_input_is_migrated_to_an_ml_dsa_44_witness).
     //
     // p2sh-p2wpkh: Oracle baseline weight 529, vsize 133. Migrated
@@ -85,8 +85,8 @@ fn baseline_and_migrated_totals_are_summed_across_two_fixtures() {
 
     let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, None);
 
-    assert_eq!(result.baseline.weight, 436 + 529);
-    assert_eq!(result.baseline.vsize, 109 + 133);
+    assert_eq!(result.baseline.weight, 437 + 529);
+    assert_eq!(result.baseline.vsize, 110 + 133);
     let migrated = result.migrated.expect("both fixtures fully mapped");
     assert_eq!(migrated.weight, 4069 + 4161);
     assert_eq!(migrated.vsize, 1018 + 1041);
@@ -114,7 +114,7 @@ fn a_malformed_line_is_recorded_and_does_not_abort_the_batch() {
     assert_eq!(result.errors[0].line, 2);
     assert!(result.errors[0].message.contains("invalid hex"));
     // The two valid lines are still aggregated.
-    assert_eq!(result.baseline.weight, 436 + 529);
+    assert_eq!(result.baseline.weight, 437 + 529);
     let migrated = result.migrated.expect("both valid fixtures fully mapped");
     assert_eq!(migrated.weight, 4069 + 4161);
 }
@@ -142,8 +142,8 @@ fn an_unmapped_input_counts_toward_baseline_but_is_excluded_from_the_migrated_to
     assert_eq!(result.counts.partially_mapped, 1);
     assert_eq!(result.counts.unmapped_inputs, 1);
     // Baseline weight/vsize don't depend on migration, so both transactions count.
-    assert_eq!(result.baseline.weight, 436 + 352);
-    assert_eq!(result.baseline.vsize, 109 + 88);
+    assert_eq!(result.baseline.weight, 437 + 352);
+    assert_eq!(result.baseline.vsize, 110 + 88);
     // Migrated total is present (p2wpkh is fully mapped) and excludes the
     // unmapped transaction's weight entirely.
     let migrated = result.migrated.expect("one fully mapped transaction");
@@ -171,22 +171,22 @@ fn when_every_transaction_has_an_unmapped_input_the_migrated_total_is_none() {
 
 #[test]
 fn fee_totals_sum_per_transaction_fees_not_the_fee_of_a_summed_vsize() {
-    // p2wpkh baseline vsize 109, p2sh-p2wpkh baseline vsize 133, at 1.5 sat/vB.
-    // fee(109, 1.5) = ceil(163.5) = 164; fee(133, 1.5) = ceil(199.5) = 200.
-    // Per-transaction sum: 364. Summing the vsizes first (242) and rounding
-    // once gives ceil(363.0) = 363 -- the undercount this test guards against.
-    let rate = FeeRate::parse("1.5").expect("valid rate");
+    // p2wpkh baseline vsize 110, p2sh-p2wpkh baseline vsize 133, at 1.25 sat/vB.
+    // fee(110, 1.25) = ceil(137.5) = 138; fee(133, 1.25) = ceil(166.25) = 167.
+    // Per-transaction sum: 305. Summing the vsizes first (243) and rounding
+    // once gives ceil(303.75) = 304 -- the undercount this test guards against.
+    let rate = FeeRate::parse("1.25").expect("valid rate");
     let lines = vec![fixture_hex("p2wpkh"), fixture_hex("p2sh-p2wpkh")];
 
     let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, Some(rate));
 
     let fees = result.fees.expect("a fee rate was given");
-    assert_eq!(fees.baseline, 164 + 200);
+    assert_eq!(fees.baseline, 138 + 167);
 }
 
 #[test]
 fn breakdown_has_one_row_per_spend_type_and_unmapped_reason_in_order_of_first_appearance() {
-    // p2wpkh: Input weight 270 (41 non-witness bytes x 4 + 106 witness bytes),
+    // p2wpkh: Input weight 271 (41 non-witness bytes x 4 + 107 witness bytes),
     // ML-DSA-44 template weight 3903 (see migrate.rs).
     // p2tr-keypath-annex: 41 non-witness bytes x 4 = 164, witness: item count 1
     // + (1 + 64 signature) + (1 + 3 annex) = 70.
@@ -204,7 +204,7 @@ fn breakdown_has_one_row_per_spend_type_and_unmapped_reason_in_order_of_first_ap
             BreakdownRow {
                 kind: BreakdownKind::Mapped(BaselineSpendType::P2wpkh),
                 inputs: 2,
-                baseline_weight: 2 * 270,
+                baseline_weight: 2 * 271,
                 migrated_weight: Some(2 * 3903),
             },
             BreakdownRow {
@@ -236,7 +236,7 @@ fn exposure_has_one_row_per_key_exposure_summing_its_inputs_and_counting_unmappe
     // - P2TR key-path, built: witness 1 + (1 + 64) = 66, so 230. Template 3903
     //   (same [signature, key] witness as P2WPKH, see migrate.rs).
     // - p2tr-keypath-annex fixture: Unmapped, 164 + 70 = 234 (see the breakdown test).
-    // - p2wpkh fixture: 270, template 3903.
+    // - p2wpkh fixture: 271, template 3903.
     // - legacy anchor: 164, no witness before or after, so 164.
     let lines = vec![
         to_hex(&segwit_tx(&[], &[&[0u8; 64]])),
@@ -259,7 +259,7 @@ fn exposure_has_one_row_per_key_exposure_summing_its_inputs_and_counting_unmappe
         result.exposure,
         vec![
             row(KeyExposure::ExposedInOutput, (1, 230, 3903), (1, 234)),
-            row(KeyExposure::HashedUntilSpend, (1, 270, 3903), (0, 0)),
+            row(KeyExposure::HashedUntilSpend, (1, 271, 3903), (0, 0)),
             row(KeyExposure::NoKey, (1, 164, 164), (0, 0)),
             row(KeyExposure::Undetermined, (0, 0, 0), (0, 0)),
         ]
@@ -269,13 +269,13 @@ fn exposure_has_one_row_per_key_exposure_summing_its_inputs_and_counting_unmappe
         .iter()
         .map(ExposureRow::added_weight)
         .collect();
-    assert_eq!(added, vec![3903 - 230, 3903 - 270, 0, 0]);
+    assert_eq!(added, vec![3903 - 230, 3903 - 271, 0, 0]);
 }
 
 #[test]
 fn a_mapped_breakdown_row_has_added_weight_and_an_unmapped_one_has_none() {
     // Same batch and Input weights as the exposure test above: P2TR key-path 230
-    // -> 3903, p2tr-keypath-annex Unmapped at 234, P2WPKH 270 -> 3903, legacy
+    // -> 3903, p2tr-keypath-annex Unmapped at 234, P2WPKH 271 -> 3903, legacy
     // anchor 164 -> 164.
     let lines = vec![
         to_hex(&segwit_tx(&[], &[&[0u8; 64]])),
@@ -304,7 +304,7 @@ fn a_mapped_breakdown_row_has_added_weight_and_an_unmapped_one_has_none() {
             ),
             (
                 BreakdownKind::Mapped(BaselineSpendType::P2wpkh),
-                Some(3903 - 270)
+                Some(3903 - 271)
             ),
             (
                 BreakdownKind::Mapped(BaselineSpendType::PayToAnchor),

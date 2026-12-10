@@ -5,7 +5,8 @@
 .DESCRIPTION
   Starts a throwaway regtest node, funds one address per spend type, builds and signs a
   spend of each, and asks Core to decode it. Writes <name>.hex and <name>.json to the
-  fixtures directory. Not run in CI: fixtures are committed so CI never needs a node.
+  fixtures directory. The JSON also holds `prevouts`, the scriptPubKey of every output the
+  transaction spends, from Core's wallet. Not run in CI: fixtures are committed so CI never needs a node.
 
   Covers P2PKH, P2WPKH, P2SH-P2WPKH, P2WSH, P2SH and P2SH-P2WSH 2-of-3 multisig,
   P2WSH, P2SH and P2SH-P2WSH single-key (non-multisig) scripts, P2TR key-path, P2TR script-path single-key and multi_a leaves, and a coinbase. Other P2TR script-path leaves, annex and large mainnet transactions are added by hand.
@@ -72,6 +73,21 @@ function Invoke-RpcJson {
     return (Invoke-Rpc $Method $Params) | ConvertFrom-Json
 }
 
+# The scriptPubKey of every output a transaction spends, in input order, as Core's wallet
+# recorded it ($null for a coinbase input, which spends none). The Prevout check tests
+# classification against these. Works without broadcasting, so it also covers the annex
+# Fixture, whose signature no longer verifies.
+function Get-Prevouts {
+    param($Decoded)
+    return , @($Decoded.vin | ForEach-Object {
+        if ($_.coinbase) { $null }
+        else {
+            $funding = Invoke-RpcJson 'gettransaction' @("txid=$($_.txid)", 'verbose=true')
+            $funding.decoded.vout[$_.vout].scriptPubKey.hex
+        }
+    })
+}
+
 function Write-Fixture {
     param([string]$Name, [string]$Description, [string]$Hex, $Decoded, [string]$CoreVersion)
     if ($Only.Count -gt 0 -and $Name -notin $Only) { return }
@@ -82,6 +98,7 @@ function Write-Fixture {
             vsize  = [int]$Decoded.vsize
             size   = [int]$Decoded.size
         }
+        prevouts     = (Get-Prevouts $Decoded)
         core_version = $CoreVersion
         recorded_by  = 'scripts/record-fixtures.ps1'
     }

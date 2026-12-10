@@ -5,6 +5,8 @@
                    "vsize":  160,
                    "size":  394
                },
+    "prevouts":  ["002042636fbe081cc312cbc1c829ccfe6ea9889df27386c99eb1da8049efd8c4ef93"],
+    "prevouts_recorded_by":  "mempool.space /api/tx/<txid> (added by hand); the Prevout check's commitments verify every input except the type-only ones",
     "core_version":  "Satoshi:31.1.0",
     "recorded_by":  "bitcoin-tx -json (mainnet transaction added by hand)"
 }

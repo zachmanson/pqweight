@@ -1,18 +1,29 @@
 {
     "description":  "Regtest block: coinbase with witness commitment, one legacy P2PKH spend and one P2WPKH spend (3 transactions, so the merkle tree duplicates a hash)",
     "oracle":  {
-                   "hash":  "23ea6a5230208df773cad4448434be45e83dc9c7f0037f6bcb20d33491594a12",
-                   "merkleroot":  "c4c4c28672f8cf1aec76e944eb53b5b6fcf63bb3850120441e314f2aa35b31f6",
+                   "hash":  "77e034675c15f7df2c662d58c76aff05f8e919627ecd7e4e074b61fde906347c",
+                   "merkleroot":  "53854b5e6439186dc7860fb917c439d372873af625a1c42ec0b2587ac14d8887",
                    "weight":  2213,
                    "size":  662,
                    "strippedsize":  517,
                    "nTx":  3,
                    "tx":  [
-                              "582825b174476aa42f437b6d55892275c62936d062ac4d7709f9512f4d71f7bd",
-                              "d86b30e6f9e45707efa017bc76e40463980895254e3a64afe8f479ff538d0f05",
-                              "d9273da94c6adaba4345c9353f085766680a9b9126e114b79f2b2a366559411c"
+                              "f47f0758fe9721090102848a52a632840dda640da5ebe0503e2d552e61799f0e",
+                              "9ff5fefcdc34a9a7a59109cc20ffca632a94469ee703c55b6faeb878db61278f",
+                              "61a48d093fbb5f9afeaf155ed67643fe7baeb6bad9257286e6f76615e0d064ef"
                           ]
                },
+    "prevouts":  [
+                     [
+                         null
+                     ],
+                     [
+                         "76a91453fd968dcf53069c55182d6bf0bcce076cdba3ca88ac"
+                     ],
+                     [
+                         "0014562503074ac27e163311b46d164518fb08f92c67"
+                     ]
+                 ],
     "core_version":  "Satoshi:31.1.0",
     "recorded_by":  "scripts/record-block-fixture.ps1"
 }

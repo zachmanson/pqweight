@@ -5,6 +5,9 @@
                    "vsize":  133,
                    "size":  214
                },
+    "prevouts":  [
+                     "a914e4c6f1019232938dc73867c403c8ecea007f0b0287"
+                 ],
     "core_version":  "Satoshi:31.1.0",
     "recorded_by":  "scripts/record-fixtures.ps1"
 }

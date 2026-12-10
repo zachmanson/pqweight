@@ -5,6 +5,8 @@
                    "vsize":  1501,
                    "size":  4027
                },
+    "prevouts":  ["5120a5072b938fe99a28e4be89f0b86b4a318e3c2f532ac4b33a76fce6f9980b13a6", "002050cd411678bcc8f843f9c4819cc54ebef209b2cbb51c369a4bb608d871ec4312", "0020dfee7202cd366eed63a40abb7a2b7acccd0ee3a3ad7fa6978dac8529711eb9b7", "0020739eb47e72419df92e941985cdecca88180ac14e2dbd34e755bdc7ca0d749548", "0020d58c81fc821649d1dfaf065b6e24bd34fcfb6fd5d9d26b9a5d7625208a6aae4c", "5120d5d4af40eb07557e6a1765c19aaf5cae984298149cb97e1506609fd3481abfde", "51203778c0fcaedbdd3280efa435f9b7d8d38c69303f8980e72539cfcbb3aa1178d3", "00208138f2ea501831d9a1a5159b2e0b384a5192d9606c9530cfbba0bb9ca41948a0", "0020b80ece4ff8b9b0f689bc73943652849e8b9c91c2026a5dfb34dae15d1e465893", "5120e7894bee90b2d51b43885fd64ff340f25860e4da74a2b9d98d2d9e49a0b974d5", "00206e6fe62bdde6e38d22355c5e1c046b39eb3a6adec920bb2a85d577d9f17e9233", "0020729ae66f32212b4c43bc37b1ed13eab4d7b3850de5734f8e15aa3175c06fcacf", "0020e06519ae33ba03c3643f48187d0b417c4506e3974507106728519143e93d6125", "00207b2b3975ef5c62cd049d31f7511ffa84036325553c13e167b6e43f97688f8c6c"],
+    "prevouts_recorded_by":  "mempool.space /api/tx/<txid> (added by hand); the Prevout check's commitments verify every input except the type-only ones",
     "core_version":  "Satoshi:31.1.0",
     "recorded_by":  "bitcoin-tx -json (mainnet transaction added by hand)"
 }

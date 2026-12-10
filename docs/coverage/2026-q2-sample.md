@@ -258,6 +258,34 @@ cargo run --release --example weight-differential -- blocks.txt
 
 No mismatches, so nothing was fixed or allow-listed. `rust-bitcoin` also checked each block's merkle root and witness commitment itself. This shows two parsers agree on the bytes, not that either matches Core: like the Second calculation, it is never an Oracle.
 
+## Prevout check (2026-12-10)
+
+Ticket `.scratch/sample-checks/issues/02-prevout-check.md`, run the same way as in the September report's Prevout check section: every non-coinbase input's Baseline spend type or Unmapped reason against the output it spends, the output's type read from its bytes by `rust-bitcoin`, and the commitment checked wherever the spend reveals one.
+
+```
+python scripts/fetch-blocks.py <the ten hashes> > blocks.txt
+python scripts/fetch-prevouts.py <the ten hashes> > prevouts.jsonl
+cargo run --release --example prevout-check -- blocks.txt prevouts.jsonl
+```
+
+| Spend type | Inputs | Commitment checked | Type only |
+|---|---|---|---|
+| P2WPKH | 50,217 | 50,217 | 0 |
+| P2TR key-path | 6,581 | 0 | 6,581 |
+| P2TR script-path single-key | 4,405 | 4,405 | 0 |
+| P2PKH | 3,925 | 3,925 | 0 |
+| P2SH-P2WPKH | 2,624 | 2,624 | 0 |
+| P2WSH multisig | 1,130 | 1,130 | 0 |
+| P2SH-P2WSH multisig | 290 | 290 | 0 |
+| P2SH multisig | 241 | 241 | 0 |
+| P2WSH contract | 231 | 231 | 0 |
+| P2TR script-path multi-key | 115 | 115 | 0 |
+| P2SH-P2WSH contract | 22 | 22 | 0 |
+| Unmapped: P2TR script-path | 19 | 19 | 0 |
+| **All** | **69,800** | **63,219** | **6,581** |
+
+The 10 coinbase inputs spend no output and were skipped. **0 mismatches**, so nothing was fixed or allow-listed. All 19 Unmapped inputs spend P2TR outputs, and each one's leaf and control block parse and commit to the output key, so they really are script-path spends that no template maps. Only P2TR key-path spends are type only: they reveal a signature and nothing the output commits to. This sample has no pay-to-anchor spends. Like the Second calculation, this is never an Oracle.
+
 ## Assumptions
 
 Same as the September report's Assumptions section, including the P2TR leaf recognition rule added there by ticket 09 (in a P2TR script-path leaf, every 32-byte push directly before `CHECKSIG`, `CHECKSIGVERIFY` or `CHECKSIGADD` is a public key and every 64 or 65-byte stack item is a signature; all other bytes are carried unchanged), plus the census script's own heuristics:

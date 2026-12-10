@@ -1,10 +1,15 @@
 {
     "description":  "Funding transaction with 260 outputs, so the output count needs a 3-byte compact size",
     "oracle":  {
-                   "weight":  32956,
-                   "vsize":  8239,
-                   "size":  8401
+                   "weight":  33746,
+                   "vsize":  8437,
+                   "size":  8789
                },
+    "prevouts":  [
+                     "a914e4c6f1019232938dc73867c403c8ecea007f0b0287",
+                     "a914aa7f231bf4d11139716727ac32279b70489fd52c87",
+                     "a914455af322716ff52f9d423c373d9d5918e97b42a987"
+                 ],
     "core_version":  "Satoshi:31.1.0",
     "recorded_by":  "scripts/record-fixtures.ps1"
 }

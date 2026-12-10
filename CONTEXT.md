@@ -24,7 +24,7 @@ Bitcoin Core's reported `weight` and `vsize` for a transaction, the independent 
 _Avoid_: Reference implementation, ground truth
 
 **Fixture**:
-A raw transaction committed to the repo together with its Oracle values and the script that recorded them. The snapshot Fixture is the same idea for a whole UTXO snapshot: a regtest `dumptxoutset` file plus Core's view of every coin in it. A block Fixture is a whole raw block plus Core's `getblock` values. The one mainnet block Fixture, block 170, has no Core recording: its Oracle values are its well-known hash and merkle root, and its weight is checked against `rust-bitcoin` only.
+A raw transaction committed to the repo together with its Oracle values and the script that recorded them. The snapshot Fixture is the same idea for a whole UTXO snapshot: a regtest `dumptxoutset` file plus Core's view of every coin in it. A block Fixture is a whole raw block plus Core's `getblock` values. The one mainnet block Fixture, block 170, has no Core recording: its Oracle values are its well-known hash and merkle root, and its weight is checked against `rust-bitcoin` only. Every transaction and block Fixture also records the scriptPubKey of every output it spends, for the Prevout check: from Core for regtest Fixtures, from the explorer for mainnet ones, which the check's commitments then verify.
 _Avoid_: Test data, sample
 
 **Second calculation**:

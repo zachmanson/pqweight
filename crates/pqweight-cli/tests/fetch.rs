@@ -187,7 +187,7 @@ fn row<'a>(text: &'a str, label: &str) -> Vec<&'a str> {
 
 #[test]
 fn bare_txid_prices_every_parameter_set_at_the_paid_fee_rate() {
-    // 1,000 sat paid for 109 vB: 9.1743... sat/vB.
+    // 1,000 sat paid for 110 vB: 9.0909... sat/vB.
     let (stub, txid) = Stub::honest("p2wpkh", 1_000);
 
     let output = run(&["--api", &stub.url, &txid], None);
@@ -195,14 +195,14 @@ fn bare_txid_prices_every_parameter_set_at_the_paid_fee_rate() {
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
     assert!(
-        text.contains("fee (sat, explorer says paid 9.17 sat/vB)"),
+        text.contains("fee (sat, explorer says paid 9.09 sat/vB)"),
         "{text}"
     );
-    // Today's fee is exactly what was paid, not 109 x 9.17 = 1,000.4 rounded.
+    // Today's fee is exactly what was paid, not 110 x 9.09 = 999.9 rounded.
     assert_eq!(row(&text, "today").last(), Some(&"1,000"));
-    // 1,000 x 1,018 / 109 = 9,339.4 and 1,000 x 475 / 109 = 4,357.8, rounded up.
-    assert_eq!(row(&text, "ml-dsa-44").last(), Some(&"9,340"));
-    assert_eq!(row(&text, "falcon-512").last(), Some(&"4,358"));
+    // 1,000 x 1,018 / 110 = 9,254.5 and 1,000 x 475 / 110 = 4,318.2, rounded up.
+    assert_eq!(row(&text, "ml-dsa-44").last(), Some(&"9,255"));
+    assert_eq!(row(&text, "falcon-512").last(), Some(&"4,319"));
     assert!(
         text.trim_end().ends_with(&format!(
             "fetched from {}; txid checked, witness and fee not verified",
