@@ -6,6 +6,7 @@
 //! means dropping two files into `tests/fixtures/`; no test code changes.
 
 mod common;
+mod differential;
 
 use std::fs;
 
@@ -52,6 +53,35 @@ fn every_fixture_matches_the_oracle() {
     assert!(
         failures.is_empty(),
         "{} of {} fixtures disagree across ours, rust-bitcoin and the Oracle:\n{}",
+        failures.len(),
+        hex_files.len(),
+        failures.join("\n")
+    );
+}
+
+/// Per-input **Input weight** against `rust-bitcoin`'s own per-input sizes. A
+/// bug that moved bytes between an input and transaction overhead would pass
+/// every whole-transaction check above.
+#[test]
+fn every_fixture_matches_rust_bitcoin_input_by_input() {
+    let hex_files = fixture_hex_paths();
+
+    let mut failures = Vec::new();
+    for hex_path in &hex_files {
+        let name = hex_path.file_stem().unwrap().to_string_lossy();
+        let bytes = decode_hex(fs::read_to_string(hex_path).unwrap().trim());
+
+        let ours = differential::measure_transaction_ours(&bytes).unwrap();
+        let theirs = differential::measure_transaction_rust_bitcoin(&bytes).unwrap();
+
+        for mismatch in differential::compare_transaction(&ours, &theirs) {
+            failures.push(format!("{name}: {mismatch}"));
+        }
+    }
+
+    assert!(
+        failures.is_empty(),
+        "{} mismatches with rust-bitcoin across {} fixtures:\n{}",
         failures.len(),
         hex_files.len(),
         failures.join("\n")

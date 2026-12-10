@@ -243,6 +243,21 @@ The multi-key inputs grow 17.9× at ML-DSA-44 (50,107 to 894,932 WU), close to 2
 
 **No conclusion in this report changes.** Every figure moves by under 0.3%. The Second calculation, which now builds the multi-key template from `docs/migration-templates.md`, finds 0 mismatches on this sample and the Fixtures at all six parameter sets.
 
+## Weight differential (2026-12-09)
+
+Ticket `.scratch/sample-checks/issues/01-weight-differential.md`. Every block was parsed again by `rust-bitcoin` and compared with pqweight. Per block: Block weight, block hash, and how the block splits into transactions (same count, same bytes in each). Per transaction: Weight, stripped size, total size and txid. A wtxid is the hash of the transaction's full bytes, so the same-bytes check already covers it. Per input: **Input weight**, built from `rust-bitcoin`'s own per-input sizes, not from pqweight's helpers. Every Added weight figure in this report is built from Input weight, which no whole-transaction check covers: a bug that moved bytes between an input and transaction overhead would pass all of them.
+
+```
+python scripts/fetch-blocks.py <the ten hashes> > blocks.txt
+cargo run --release --example weight-differential -- blocks.txt
+```
+
+| Blocks | Transactions | Inputs | Mismatches |
+|---|---|---|---|
+| 10 | 42,147 | 69,810 | 0 |
+
+No mismatches, so nothing was fixed or allow-listed. `rust-bitcoin` also checked each block's merkle root and witness commitment itself. This shows two parsers agree on the bytes, not that either matches Core: like the Second calculation, it is never an Oracle.
+
 ## Assumptions
 
 Same as the September report's Assumptions section, including the P2TR leaf recognition rule added there by ticket 09 (in a P2TR script-path leaf, every 32-byte push directly before `CHECKSIG`, `CHECKSIGVERIFY` or `CHECKSIGADD` is a public key and every 64 or 65-byte stack item is a signature; all other bytes are carried unchanged), plus the census script's own heuristics:

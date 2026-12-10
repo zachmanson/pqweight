@@ -4,6 +4,7 @@
 //! also checked against `rust-bitcoin`, the second implementation (ADR 0001).
 
 mod common;
+mod differential;
 
 use common::{block_fixture, block_fixture_names};
 
@@ -77,6 +78,65 @@ fn rust_bitcoin_agrees_on_every_block_fixture() {
             .collect();
         assert_eq!(our_txs, theirs.txdata, "{name}");
     }
+}
+
+#[test]
+fn every_block_fixture_matches_rust_bitcoin_input_by_input() {
+    for name in block_fixture_names() {
+        let fixture = block_fixture(&name);
+
+        let ours = differential::measure_block_ours(&fixture.bytes).unwrap();
+        let theirs = differential::measure_block_rust_bitcoin(&fixture.bytes).unwrap();
+
+        let mismatches = differential::compare_block(&ours, &theirs);
+        assert!(mismatches.is_empty(), "{name}: {mismatches:?}");
+        assert!(ours.transactions.len() > 1, "{name}: more than a coinbase");
+    }
+}
+
+#[test]
+fn the_differential_names_the_input_whose_weight_differs() {
+    let bytes = block_fixture("regtest-block").bytes;
+    let ours = differential::measure_block_ours(&bytes).unwrap();
+    let mut theirs = differential::measure_block_rust_bitcoin(&bytes).unwrap();
+    theirs.transactions[2].input_weights[0] += 1;
+
+    let mismatches = differential::compare_block(&ours, &theirs);
+
+    let ours_weight = ours.transactions[2].input_weights[0];
+    assert_eq!(
+        mismatches,
+        [differential::Mismatch {
+            transaction: Some(2),
+            input: Some(0),
+            field: "Input weight",
+            ours: ours_weight.to_string(),
+            theirs: (ours_weight + 1).to_string(),
+        }]
+    );
+}
+
+#[test]
+fn transactions_split_differently_are_reported_without_comparing_their_fields() {
+    let bytes = block_fixture("regtest-block").bytes;
+    let ours = differential::measure_block_ours(&bytes).unwrap();
+    let mut theirs = differential::measure_block_rust_bitcoin(&bytes).unwrap();
+    theirs.transaction_bytes[1].push(0);
+    theirs.transactions[1].weight += 4;
+
+    let mismatches = differential::compare_block(&ours, &theirs);
+
+    let len = ours.transaction_bytes[1].len();
+    assert_eq!(
+        mismatches,
+        [differential::Mismatch {
+            transaction: Some(1),
+            input: None,
+            field: "transaction bytes",
+            ours: format!("{len} bytes"),
+            theirs: format!("{} bytes", len + 1),
+        }]
+    );
 }
 
 #[test]

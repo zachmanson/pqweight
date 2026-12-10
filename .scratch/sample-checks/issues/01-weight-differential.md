@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: done
 
 # Weight differential over both Coverage samples
 
@@ -31,3 +31,11 @@ A Rust example, `cargo run --example weight-differential -- <blocks file>`, that
 - Migrated weight: the Second calculation already covers it.
 
 ## Comments
+
+### 2026-12-09: implemented
+
+- Shared module `crates/pqweight/tests/differential/mod.rs` (measure each side into one struct, then compare). Used by `tests/fixtures.rs`, `tests/block.rs` and `examples/weight-differential.rs` (via `#[path]`).
+- rust-bitcoin's Input weight is `3 x base_size + total_size` in a segwit-serialized transaction and `4 x base_size` in a legacy one: `TxIn::total_size` counts one byte for an empty witness even when no witness is serialized. This isn't an allow-list entry, it's how the bytes are serialized.
+- **wtxid is not compared.** pqweight has no public wtxid, and a wtxid is the double SHA-256 of the full bytes, which the per-transaction same-bytes check already compares. Both sides also check the witness commitment, which is built from wtxids.
+- **No allow-list yet.** Both samples gave 0 mismatches, so no allow-list was written (no speculative code). The first mismatch that turns out to be a real disagreement rather than a bug adds one to the example, with its reason.
+- Results: September 3 blocks / 14,692 tx / 25,156 inputs; Q2 10 blocks / 42,147 tx / 69,810 inputs; 0 mismatches. The ticket's "about 67k transactions" was really about 57k transactions (95k inputs).
