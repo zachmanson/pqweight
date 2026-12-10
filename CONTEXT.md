@@ -28,8 +28,12 @@ A raw transaction committed to the repo together with its Oracle values and the 
 _Avoid_: Test data, sample
 
 **Second calculation**:
-An independent reimplementation of the Migration templates that builds the migrated bytes and measures them, compared against pqweight's migrated weights. It takes each input's Baseline spend type from pqweight rather than classifying again. Agreement shows the arithmetic matches the stated templates, not that the templates are right, so it is never an Oracle.
+An independent reimplementation of the Migration templates that builds the migrated bytes and measures them, compared against pqweight's migrated weights. It takes each input's Baseline spend type from pqweight rather than classifying again; the Prevout check is what covers that classification. Agreement shows the arithmetic matches the stated templates, not that the templates are right, so it is never an Oracle.
 _Avoid_: Oracle, cross-validation
+
+**Prevout check**:
+A check of each input's Baseline spend type or Unmapped reason against the output it spends: the output's type must be one that spend type allows, and whatever the spend reveals (key, script, leaf) must hash to that output's commitment. It checks the explorer's prevout bytes rather than trusting them, but it cannot confirm a P2TR key-path spend beyond the output's type. Like the Second calculation, it is never an Oracle.
+_Avoid_: Classification oracle, prevout validation
 
 **Coverage sample**:
 A set of mainnet blocks, identified by the hashes computed from their bytes, run through `aggregate` to measure how much real traffic the Migration templates cover. Unlike a Fixture it has no Oracle values, and its raw transactions aren't committed.
