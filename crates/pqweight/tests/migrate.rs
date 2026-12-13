@@ -180,7 +180,12 @@ fn summaries(inputs: &[InputResult]) -> Vec<Summary> {
 }
 
 fn is_mapped_as(tx: &[u8], expected: BaselineSpendType) -> bool {
-    let migration = migrate(tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
     matches!(
         migration.inputs[0],
         InputResult::Mapped { spend_type, .. } if spend_type == expected
@@ -191,7 +196,12 @@ fn is_mapped_as(tx: &[u8], expected: BaselineSpendType) -> bool {
 /// near miss of standard multisig may become, since most still have keys and a
 /// signature check (ticket 06, decision 6).
 fn is_contract_or_unmapped(tx: &[u8]) -> bool {
-    let migration = migrate(tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
     matches!(
         migration.inputs[0],
         InputResult::Unmapped { .. }
@@ -204,7 +214,12 @@ fn is_contract_or_unmapped(tx: &[u8]) -> bool {
 
 /// The Unmapped reason of the first input, or `None` if it is mapped.
 fn unmapped_reason(tx: &[u8]) -> Option<UnmappedReason> {
-    let migration = migrate(tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
     match migration.inputs[0] {
         InputResult::Unmapped { reason, .. } => Some(reason),
         InputResult::Mapped { .. } => None,
@@ -215,7 +230,12 @@ fn unmapped_reason(tx: &[u8]) -> Option<UnmappedReason> {
 fn p2tr_single_key_leaf_is_migrated_with_the_pq_key_in_the_leaf_and_no_internal_key() {
     let tx = load_fixture("p2tr-scriptpath");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Fixture witness: [64-byte signature, 34-byte leaf `20 <32-byte key> ac`,
     // 33-byte control block `c1 <internal key>`] = 1 + 65 + 35 + 34 = 135 bytes.
@@ -275,7 +295,8 @@ fn p2tr_single_key_leaf_pushes_the_pq_key_with_the_shortest_push() {
         (ParameterSet::SlhDsa128f, 17325),
     ];
     for (parameter_set, expected) in cases {
-        let migration = migrate(&tx, parameter_set).expect("valid transaction");
+        let migration = migrate(&tx, parameter_set.sizes(), &parameter_set.assumptions())
+            .expect("valid transaction");
         assert_eq!(
             summaries(&migration.inputs),
             vec![Summary::Mapped(
@@ -291,7 +312,12 @@ fn p2tr_single_key_leaf_pushes_the_pq_key_with_the_shortest_push() {
 fn p2tr_inscription_envelope_keeps_its_data_bytes_unchanged() {
     let tx = load_fixture("p2tr-scriptpath-envelope");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Mainnet witness: [64-byte signature, 83-byte leaf `20 <key> ac 00 63
     // 03 "ord" 51 18 "text/plain;charset=utf-8" 00 0a "968210.bitmap" 68`,
@@ -319,7 +345,12 @@ fn p2tr_inscription_envelope_keeps_its_data_bytes_unchanged() {
 fn p2tr_dropped_tag_leaf_is_migrated_alongside_a_key_path_input() {
     let tx = load_fixture("p2tr-scriptpath-dropped-tag");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Input 0, mainnet witness [64-byte signature, 39-byte leaf
     // `03 <3-byte tag> 75 20 <key> ac`, 33-byte control block]
@@ -347,7 +378,12 @@ fn p2tr_dropped_tag_leaf_is_migrated_alongside_a_key_path_input() {
 fn p2tr_multi_a_leaf_swaps_every_key_and_signature_and_keeps_the_empty_slot() {
     let tx = load_fixture("p2tr-multi-a");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Regtest witness for tr(NUMS, multi_a(2,A,B,C)) signed by 2 of the 3
     // keys: [64-byte signature, 64-byte signature, empty, 104-byte leaf
@@ -384,7 +420,12 @@ fn mainnet_multi_a_and_checksigverify_chain_leaves_are_migrated_as_multi_key() {
     //   + control block: 1 + 32 = 33 (+1 = 34)
     //   = 7518; 164 + 7518 = 7682 WU.
     let tx = load_fixture("p2tr-multi-a-mainnet");
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
@@ -407,7 +448,12 @@ fn mainnet_multi_a_and_checksigverify_chain_leaves_are_migrated_as_multi_key() {
     // 1 + 72 + 34 = 107 bytes), each migrated to 1 + 2423 + 1315 = 3739;
     // 164 + 3739 = 3903 WU.
     let tx = load_fixture("p2tr-checksigverify-chain");
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
     assert_eq!(
         summaries(&migration.inputs),
         vec![
@@ -451,7 +497,8 @@ fn p2tr_multi_a_leaf_pushes_each_pq_key_with_the_shortest_push() {
         (ParameterSet::SlhDsa128f, 34487),
     ];
     for (parameter_set, expected) in cases {
-        let migration = migrate(&tx, parameter_set).expect("valid transaction");
+        let migration = migrate(&tx, parameter_set.sizes(), &parameter_set.assumptions())
+            .expect("valid transaction");
         assert_eq!(
             summaries(&migration.inputs),
             vec![Summary::Mapped(
@@ -489,7 +536,12 @@ fn p2tr_depth_zero_leaf_migrates_to_a_depth_one_p2mr_control_block() {
     let control_block = control_block(0);
     let tx = segwit_tx(&[], &[&signature, &leaf, &control_block]);
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Signature 2423, leaf 1319, item count 1 (as the fixture at ML-DSA-44).
     // Control block: 1 + 32 = 33 bytes (+1 prefix = 34), not 1.
@@ -510,7 +562,12 @@ fn p2tr_single_key_leaf_keeps_each_merkle_path_hash_at_32_bytes() {
     let control_block = control_block(1);
     let tx = segwit_tx(&[], &[&signature, &leaf, &control_block]);
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // As the fixture at ML-DSA-44 (signature 2423, leaf 1319, item count 1),
     // but the 65-byte control block keeps its one path hash: 1 + 32 = 33
@@ -679,7 +736,12 @@ fn p2tr_single_key_leaf_with_an_empty_signature_is_mapped_because_its_key_grows(
     let control_block = control_block(0);
     let tx = segwit_tx(&[], &[&[], &leaf, &control_block]);
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Today's witness: 1 + 1 (empty) + 38 + 34 = 74.
     // ML-DSA-44: item count 1 + empty item 1
@@ -790,7 +852,12 @@ fn p2tr_key_path_spend_with_an_annex_is_unmapped_as_key_path_with_annex() {
 fn p2wsh_single_key_script_is_migrated_as_a_contract_with_the_pq_key_in_the_script() {
     let tx = load_fixture("p2wsh-pk");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Fixture witness: [71-byte DER signature, 35-byte script `21 <33-byte key> ac`]
     // = 1 + 72 + 36 = 109 bytes.
@@ -824,7 +891,12 @@ const HASHLOCK_CONTRACT_MIGRATED_ITEM: u64 = 2695;
 fn p2wsh_contract_claim_swaps_both_keys_and_signatures_and_keeps_the_preimage() {
     let tx = load_fixture("p2wsh-contract-claim");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Mainnet witness: [32-byte preimage, 72 and 71-byte signatures, 130-byte
     // script] = 1 + 33 + 73 + 72 + 131 = 310 bytes.
@@ -845,7 +917,12 @@ fn p2wsh_contract_claim_swaps_both_keys_and_signatures_and_keeps_the_preimage() 
 fn p2wsh_contract_refund_swaps_the_stack_key_and_keeps_its_hash_and_the_empty_item() {
     let tx = load_fixture("p2wsh-contract-refund");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Mainnet witness: [71-byte signature, 33-byte key, empty, 130-byte script]
     // = 1 + 72 + 34 + 1 + 131 = 239 bytes. The script checks the key against a
@@ -866,7 +943,12 @@ fn p2wsh_contract_refund_swaps_the_stack_key_and_keeps_its_hash_and_the_empty_it
 fn p2wsh_contract_preimage_starting_with_the_der_tag_is_not_a_signature() {
     let tx = load_fixture("p2wsh-contract-der-like-preimage");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Input 2: [32-byte preimage starting 0x30, 71 and 71-byte signatures,
     // 130-byte script]. The preimage stays 33 bytes with its prefix, so the
@@ -881,7 +963,12 @@ fn p2wsh_contract_preimage_starting_with_the_der_tag_is_not_a_signature() {
 fn p2wsh_contract_with_an_empty_signature_is_mapped_because_its_script_key_grows() {
     let tx = load_fixture("p2wsh-contract-anchor");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Input 0 is a key-path spend (witness 1 + 65 = 66 bytes), migrated to
     // 1 + 2423 + 1315 = 3739; 164 + 3739 = 3903 WU.
@@ -906,7 +993,12 @@ fn p2wsh_contract_with_an_empty_signature_is_mapped_because_its_script_key_grows
 fn p2wsh_contract_with_checkmultisig_inside_swaps_every_key_in_the_script() {
     let tx = load_fixture("p2wsh-contract-checkmultisig");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Mainnet witness: [72-byte signature, empty, 71-byte signature, `01`,
     // 189-byte script `OP_12 CSV VERIFY IF 1 <K1> <K2> 2 CHECKMULTISIGVERIFY <K3>
@@ -946,7 +1038,12 @@ fn p2wsh_contract_swaps_every_key_shaped_push_and_keeps_der_lookalikes() {
     let der_lookalike = der_lookalike(72);
     let tx = segwit_tx(&[], &[&der_signature(72), &der_lookalike, script]);
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // ML-DSA-44: script 102 - 34 - 66 + 2 × 1315 = 2632 (+3 prefix = 2635).
     //   item count 1 + signature 2423 + lookalike 73 (unchanged) + 2635 = 5132;
@@ -1004,9 +1101,13 @@ fn p2wsh_contract_carries_items_with_a_broken_der_structure_as_data() {
     let control = segwit_tx(&[], &[&valid, script]);
     assert_eq!(
         summaries(
-            &migrate(&control, ParameterSet::MlDsa44)
-                .expect("valid")
-                .inputs
+            &migrate(
+                &control,
+                ParameterSet::MlDsa44.sizes(),
+                &ParameterSet::MlDsa44.assumptions()
+            )
+            .expect("valid")
+            .inputs
         ),
         vec![Summary::Mapped(BaselineSpendType::P2wshContract, 3907)]
     );
@@ -1014,7 +1115,15 @@ fn p2wsh_contract_carries_items_with_a_broken_der_structure_as_data() {
         let tx = segwit_tx(&[], &[&item, script]);
         let expected = 164 + 1 + (1 + item.len() as u64) + 1319;
         assert_eq!(
-            summaries(&migrate(&tx, ParameterSet::MlDsa44).expect("valid").inputs),
+            summaries(
+                &migrate(
+                    &tx,
+                    ParameterSet::MlDsa44.sizes(),
+                    &ParameterSet::MlDsa44.assumptions()
+                )
+                .expect("valid")
+                .inputs
+            ),
             vec![Summary::Mapped(BaselineSpendType::P2wshContract, expected)],
             "{name}"
         );
@@ -1038,7 +1147,8 @@ fn p2wsh_contract_pushes_each_pq_key_with_the_shortest_push() {
         (ParameterSet::Falcon512, 3401),
     ];
     for (parameter_set, expected) in cases {
-        let migration = migrate(&tx, parameter_set).expect("valid transaction");
+        let migration = migrate(&tx, parameter_set.sizes(), &parameter_set.assumptions())
+            .expect("valid transaction");
         assert_eq!(
             summaries(&migration.inputs),
             vec![Summary::Mapped(BaselineSpendType::P2wshContract, expected)],
@@ -1108,7 +1218,12 @@ fn p2wsh_contract_near_misses_stay_unmapped_with_their_reason() {
 fn p2sh_p2wsh_single_key_script_is_migrated_as_a_contract_keeping_the_redeem_script_scriptsig() {
     let tx = load_fixture("p2sh-p2wsh-pk");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Witness as the P2WSH single-key fixture: 109 bytes, migrated to 3743.
     // Non-witness part: scriptSig unchanged, 0x22 push plus the 34-byte
@@ -1129,7 +1244,12 @@ fn p2sh_p2wsh_single_key_script_is_migrated_as_a_contract_keeping_the_redeem_scr
 fn p2sh_p2wsh_contract_is_migrated_like_its_p2wsh_form() {
     let tx = load_fixture("p2sh-p2wsh-contract");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Mainnet witness: [empty, 71-byte signature, 78-byte script `<K1>
     // CHECKSIGVERIFY <K2> CHECKSIG IFDUP NOTIF <3-byte> CSV ENDIF`]
@@ -1236,9 +1356,18 @@ fn legacy_script_sig_of_op_0_then_strict_der_signatures_is_unmapped_as_bare_mult
 
 #[test]
 fn mainnet_p2pk_and_bare_multisig_spends_are_unmapped_with_their_reasons() {
-    let p2pk = migrate(&load_fixture("p2pk"), ParameterSet::MlDsa44).expect("valid transaction");
-    let bare =
-        migrate(&load_fixture("bare-multisig"), ParameterSet::MlDsa44).expect("valid transaction");
+    let p2pk = migrate(
+        &load_fixture("p2pk"),
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
+    let bare = migrate(
+        &load_fixture("bare-multisig"),
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     let reasons = |migration: &pqweight::Migration| -> Vec<Option<UnmappedReason>> {
         migration
@@ -1281,10 +1410,20 @@ fn shapes_matching_no_reason_are_unmapped_as_unknown() {
 fn input_weight_counts_non_witness_bytes_at_4_wu_and_witness_bytes_at_1_wu() {
     // p2pkh.hex: scriptSig length byte 0x6a (106). Outpoint 36 + length prefix 1 +
     // scriptSig 106 + sequence 4 = 147 non-witness bytes x 4 = 588. No witness.
-    let legacy = migrate(&load_fixture("p2pkh"), ParameterSet::MlDsa44).expect("valid");
+    let legacy = migrate(
+        &load_fixture("p2pkh"),
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid");
     // p2wpkh.hex: empty scriptSig, so 36 + 1 + 0 + 4 = 41 bytes x 4 = 164. Witness:
     // item count 1 + (1 + 71-byte signature) + (1 + 33-byte pubkey) = 107 x 1.
-    let segwit = migrate(&load_fixture("p2wpkh"), ParameterSet::MlDsa44).expect("valid");
+    let segwit = migrate(
+        &load_fixture("p2wpkh"),
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid");
 
     assert_eq!(legacy.inputs[0].baseline_weight(), 588);
     assert_eq!(segwit.inputs[0].baseline_weight(), 164 + 107);
@@ -1365,7 +1504,12 @@ fn p2wpkh_shape_with_an_extra_witness_item_or_a_script_sig_is_unmapped() {
     let with_script_sig = segwit_tx(&[0x51], &[&signature, &pubkey]);
 
     for tx in [extra_item, with_script_sig] {
-        let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+        let migration = migrate(
+            &tx,
+            ParameterSet::MlDsa44.sizes(),
+            &ParameterSet::MlDsa44.assumptions(),
+        )
+        .expect("valid transaction");
         assert_eq!(summaries(&migration.inputs), vec![Summary::Unmapped]);
         assert_eq!(migration.migrated, None);
     }
@@ -1396,7 +1540,12 @@ fn p2tr_key_path_with_an_annex_is_unmapped() {
     let annex = [0x50u8, 0x00, 0x00];
     let tx = segwit_tx(&[], &[&signature, &annex]);
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert_eq!(summaries(&migration.inputs), vec![Summary::Unmapped]);
     assert_eq!(migration.migrated, None);
@@ -1422,7 +1571,12 @@ fn p2sh_p2wpkh_requires_the_0014_redeem_script_push_and_a_p2wpkh_witness() {
     };
     for script_sig in [wrong_push_len, wrong_program] {
         let tx = segwit_tx(&script_sig, &[&signature, &pubkey]);
-        let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+        let migration = migrate(
+            &tx,
+            ParameterSet::MlDsa44.sizes(),
+            &ParameterSet::MlDsa44.assumptions(),
+        )
+        .expect("valid transaction");
         assert_eq!(summaries(&migration.inputs), vec![Summary::Unmapped]);
     }
 }
@@ -1452,7 +1606,12 @@ fn p2sh_p2wpkh_signature_must_have_consistent_der_lengths() {
 fn p2sh_p2wpkh_input_is_migrated_keeping_the_redeem_script_scriptsig() {
     let tx = load_fixture("p2sh-p2wpkh");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // ML-DSA-44 witness: 3739 WU, as in the P2WPKH case.
     // Non-witness part of the input: scriptSig is unchanged, a push opcode (0x16,
@@ -1508,7 +1667,12 @@ fn p2pkh_near_misses_are_unmapped() {
     let extra_push = legacy_tx(&[&signature, &pubkey, &[1u8]]);
 
     for tx in [wrong_pubkey_len, missing_pubkey, extra_push] {
-        let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+        let migration = migrate(
+            &tx,
+            ParameterSet::MlDsa44.sizes(),
+            &ParameterSet::MlDsa44.assumptions(),
+        )
+        .expect("valid transaction");
         assert_eq!(summaries(&migration.inputs), vec![Summary::Unmapped]);
         assert_eq!(migration.migrated, None);
     }
@@ -1518,7 +1682,12 @@ fn p2pkh_near_misses_are_unmapped() {
 fn p2pkh_input_is_migrated_to_an_ml_dsa_44_witness() {
     let tx = load_fixture("p2pkh");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // ML-DSA-44 witness: 3739 WU, as in the P2WPKH case.
     // Non-witness part of the input: scriptSig becomes empty, like the other
@@ -1543,7 +1712,12 @@ fn p2pkh_input_is_migrated_to_an_ml_dsa_44_witness() {
 fn p2wsh_multisig_input_is_migrated_with_every_public_key_in_the_script() {
     let tx = load_fixture("p2wsh-multisig");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // ML-DSA-44 2-of-3 witness [dummy, sig, sig, script]:
     //   item count 1 + dummy 1 (empty item, just its 0x00 length)
@@ -1574,7 +1748,12 @@ fn p2wsh_multisig_input_is_migrated_with_every_public_key_in_the_script() {
 fn p2wsh_multisig_with_slh_dsa_pushes_its_small_keys_directly() {
     let tx = load_fixture("p2wsh-multisig");
 
-    let migration = migrate(&tx, ParameterSet::SlhDsa128s).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::SlhDsa128s.sizes(),
+        &ParameterSet::SlhDsa128s.assumptions(),
+    )
+    .expect("valid transaction");
 
     // SLH-DSA-128s 2-of-3 witness: signatures 7856 bytes, keys 32 bytes.
     //   item count 1 + dummy 1
@@ -1620,7 +1799,12 @@ fn p2wsh_multisig_is_recognised_for_thresholds_from_1_of_1_to_20_of_20() {
 fn p2wsh_multisig_3_of_5_template_weight() {
     let tx = p2wsh_multisig_tx(3, 5);
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // ML-DSA-44 3-of-5 witness:
     //   item count 1 + dummy 1 + 3 x (3 + 2420) = 7269
@@ -1640,7 +1824,12 @@ fn p2wsh_multisig_3_of_5_template_weight() {
 fn p2wsh_multisig_above_16_keys_keeps_its_2_byte_number_push() {
     let tx = p2wsh_multisig_tx(1, 20);
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // ML-DSA-44 1-of-20 witness. 20 is above OP_16, so the script pushes it as
     // 0x01 0x14 (2 bytes) and the literal swap keeps that encoding.
@@ -1796,7 +1985,12 @@ fn p2wsh_multisig_near_misses_are_contracts_or_unmapped() {
 fn p2sh_p2wsh_multisig_is_migrated_keeping_the_redeem_script_scriptsig() {
     let tx = load_fixture("p2sh-p2wsh-multisig");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Witness: 8799 WU, the same 2-of-3 ML-DSA-44 witness as the P2WSH case.
     // Non-witness part: scriptSig is unchanged, a 0x22 push opcode plus the
@@ -1836,7 +2030,12 @@ fn p2sh_p2wsh_multisig_requires_the_0020_redeem_script_push() {
 
     for script_sig in [wrong_program, short_hash] {
         let tx = multisig_witness_tx(&script_sig, 2, 3);
-        let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+        let migration = migrate(
+            &tx,
+            ParameterSet::MlDsa44.sizes(),
+            &ParameterSet::MlDsa44.assumptions(),
+        )
+        .expect("valid transaction");
         assert_eq!(summaries(&migration.inputs), vec![Summary::Unmapped]);
     }
 }
@@ -1845,7 +2044,12 @@ fn p2sh_p2wsh_multisig_requires_the_0020_redeem_script_push() {
 fn p2sh_multisig_moves_signatures_and_script_into_the_witness() {
     let tx = load_fixture("p2sh-multisig");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Witness: 8799 WU, the same 2-of-3 ML-DSA-44 witness as the P2WSH case.
     // Non-witness part: scriptSig becomes empty, 41 bytes = 164 WU.
@@ -1911,7 +2115,12 @@ fn p2sh_multisig_near_misses_are_unmapped() {
         ("too few signatures", too_few_signatures),
     ] {
         let tx = legacy_tx_with_script_sig(&script_sig);
-        let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+        let migration = migrate(
+            &tx,
+            ParameterSet::MlDsa44.sizes(),
+            &ParameterSet::MlDsa44.assumptions(),
+        )
+        .expect("valid transaction");
         assert_eq!(
             summaries(&migration.inputs),
             vec![Summary::Unmapped],
@@ -1924,7 +2133,12 @@ fn p2sh_multisig_near_misses_are_unmapped() {
     let short_script = multisig_script(&op_n(1), &[&key], &op_n(1));
     let short_script_sig = p2sh_multisig_script_sig(&[&signature], &short_script);
     let with_witness = segwit_tx(&short_script_sig, &[&signature]);
-    let migration = migrate(&with_witness, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &with_witness,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Unmapped],
@@ -1932,7 +2146,7 @@ fn p2sh_multisig_near_misses_are_unmapped() {
     );
 }
 
-fn mentions(assumptions: &[&str], needles: &[&str]) -> bool {
+fn mentions(assumptions: &[String], needles: &[&str]) -> bool {
     assumptions
         .iter()
         .any(|a| needles.iter().all(|needle| a.contains(needle)))
@@ -1942,7 +2156,12 @@ fn mentions(assumptions: &[&str], needles: &[&str]) -> bool {
 fn multisig_inputs_state_the_script_limit_and_checkmultisig_layout_assumptions() {
     let tx = load_fixture("p2wsh-multisig");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     let assumptions = &migration.assumptions;
     assert!(mentions(assumptions, &["10,000-byte script", "soft fork"]));
@@ -1958,7 +2177,12 @@ fn p2sh_multisig_inputs_state_that_the_script_moves_into_the_witness() {
     let script = multisig_script(&op_n(1), &[&key], &op_n(1));
     let tx = legacy_tx_with_script_sig(&p2sh_multisig_script_sig(&[&signature], &script));
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert!(mentions(&migration.assumptions, &["P2SH", "witness"]));
 }
@@ -1968,7 +2192,12 @@ fn p2tr_single_key_leaf_inputs_state_that_outputs_commit_to_the_merkle_root_with
  {
     let tx = load_fixture("p2tr-scriptpath");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     let assumptions = &migration.assumptions;
     assert!(mentions(
@@ -1991,8 +2220,12 @@ fn p2tr_leaf_inputs_state_how_keys_and_signatures_are_recognized() {
     // Ticket 09, decision 10: both leaf types state the recognition rule, and a
     // multi-key leaf also states the control-block rule single-key does.
     for fixture in ["p2tr-scriptpath", "p2tr-multi-a"] {
-        let migration =
-            migrate(&load_fixture(fixture), ParameterSet::MlDsa44).expect("valid transaction");
+        let migration = migrate(
+            &load_fixture(fixture),
+            ParameterSet::MlDsa44.sizes(),
+            &ParameterSet::MlDsa44.assumptions(),
+        )
+        .expect("valid transaction");
 
         let assumptions = &migration.assumptions;
         assert!(
@@ -2018,7 +2251,12 @@ fn p2tr_leaf_inputs_state_how_keys_and_signatures_are_recognized() {
 fn p2wsh_contract_inputs_state_the_script_limit_and_how_keys_and_signatures_are_recognized() {
     let tx = load_fixture("p2wsh-contract-claim");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     let assumptions = &migration.assumptions;
     assert!(mentions(assumptions, &["10,000-byte script", "soft fork"]));
@@ -2034,7 +2272,12 @@ fn p2wsh_contract_inputs_state_the_script_limit_and_how_keys_and_signatures_are_
 fn p2wsh_contract_with_checkmultisig_inside_also_states_the_checkmultisig_layout() {
     let tx = load_fixture("p2wsh-contract-checkmultisig");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert!(mentions(
         &migration.assumptions,
@@ -2046,7 +2289,12 @@ fn p2wsh_contract_with_checkmultisig_inside_also_states_the_checkmultisig_layout
 fn the_520_byte_limit_is_stated_for_stack_elements_so_it_covers_pushes_in_a_leaf() {
     let tx = load_fixture("p2wpkh");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert!(mentions(
         &migration.assumptions,
@@ -2058,7 +2306,12 @@ fn the_520_byte_limit_is_stated_for_stack_elements_so_it_covers_pushes_in_a_leaf
 fn single_key_migrations_do_not_state_multisig_assumptions() {
     let tx = load_fixture("p2wpkh");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert!(!mentions(&migration.assumptions, &["OP_CHECKMULTISIG"]));
     assert!(!mentions(&migration.assumptions, &["10,000-byte script"]));
@@ -2073,7 +2326,12 @@ fn pay_to_anchor_is_a_no_op_not_unmapped() {
     let pubkey = [0u8; 33];
     let tx = segwit_tx_with_inputs(&[(&[], &[]), (&[], &[&signature, &pubkey])]);
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert_eq!(migration.inputs.len(), 2);
     // Nothing to migrate: no witness bytes before, none after.
@@ -2092,7 +2350,12 @@ fn pay_to_anchor_is_a_no_op_not_unmapped() {
 fn coinbase_input_is_a_no_op_keeping_the_oracle_weight() {
     let tx = load_fixture("coinbase");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert!(is_mapped_as(&tx, BaselineSpendType::Coinbase));
     // Nothing to migrate, so the migrated total is the Oracle's weight (564) and
@@ -2122,7 +2385,12 @@ fn pre_segwit_coinbase_stays_legacy_with_its_weight_unchanged() {
     );
     let baseline = transaction_weight(&tx).expect("valid transaction");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert!(is_mapped_as(&tx, BaselineSpendType::Coinbase));
     assert_eq!(migration.migrated, Some(baseline));
@@ -2161,7 +2429,12 @@ fn legacy_form_empty_spend_is_pay_to_anchor_and_stays_legacy() {
     let tx = legacy_tx(&[]);
     let baseline = transaction_weight(&tx).expect("valid transaction");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert!(is_mapped_as(&tx, BaselineSpendType::PayToAnchor));
     assert_eq!(migration.migrated, Some(baseline));
@@ -2188,7 +2461,12 @@ fn anchor_spend_gains_an_empty_witness_when_another_input_makes_the_migrated_tra
     tx.push(0); // empty scriptPubKey
     tx.extend_from_slice(&0u32.to_le_bytes()); // locktime
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // The P2PKH input's PQ witness makes the migrated transaction segwit, and a
     // segwit transaction has a witness item count for every input: the anchor
@@ -2203,7 +2481,12 @@ fn anchor_spend_gains_an_empty_witness_when_another_input_makes_the_migrated_tra
 fn assumptions_list_the_stated_facts_the_model_relies_on() {
     let tx = load_fixture("p2wpkh");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Per ADR-0002 and the slice 1 spec: the three assumptions every migration
     // states, regardless of parameter set.
@@ -2231,7 +2514,12 @@ fn assumptions_list_the_stated_facts_the_model_relies_on() {
 fn falcon_512_assumptions_include_the_fixed_padded_signature_size() {
     let tx = load_fixture("p2wpkh");
 
-    let migration = migrate(&tx, ParameterSet::Falcon512).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::Falcon512.sizes(),
+        &ParameterSet::Falcon512.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert!(
         migration
@@ -2245,7 +2533,12 @@ fn falcon_512_assumptions_include_the_fixed_padded_signature_size() {
 fn non_falcon_parameter_sets_do_not_mention_falcon_padding() {
     let tx = load_fixture("p2wpkh");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert!(!migration.assumptions.iter().any(|a| a.contains("Falcon")));
 }
@@ -2257,7 +2550,12 @@ fn a_migrated_total_at_or_below_400_000_weight_does_not_exceed_the_relay_limit()
     // ML-DSA-44 gives this fixture a migrated weight of 4069 WU, well under the
     // 400,000 WU relay limit (Bitcoin Core's MAX_STANDARD_TX_WEIGHT), which is
     // policy, not consensus (ADR-0002).
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     assert_eq!(migration.exceeds_relay_limit, Some(false));
 }
@@ -2273,7 +2571,12 @@ fn a_migrated_total_over_400_000_weight_exceeds_the_relay_limit() {
     let inputs = vec![(&[][..], witness); 50];
     let tx = segwit_tx_with_inputs(&inputs);
 
-    let migration = migrate(&tx, ParameterSet::SlhDsa128s).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::SlhDsa128s.sizes(),
+        &ParameterSet::SlhDsa128s.assumptions(),
+    )
+    .expect("valid transaction");
 
     let total = migration.migrated.expect("every input is mapped");
     assert!(total.weight > 400_000, "weight was {}", total.weight);
@@ -2291,7 +2594,12 @@ fn a_transaction_with_one_unmapped_input_has_no_migrated_total() {
         (&[], &[&signature, &pubkey, &[1u8]]),
     ]);
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Every input still gets its own reported result...
     assert_eq!(migration.inputs.len(), 2);
@@ -2307,7 +2615,12 @@ fn a_transaction_with_one_unmapped_input_has_no_migrated_total() {
 fn p2wpkh_input_is_migrated_to_a_falcon_512_witness() {
     let tx = load_fixture("p2wpkh");
 
-    let migration = migrate(&tx, ParameterSet::Falcon512).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::Falcon512.sizes(),
+        &ParameterSet::Falcon512.assumptions(),
+    )
+    .expect("valid transaction");
 
     // Falcon-512 (fixed padded signature per ADR-0002 assumption): 666-byte
     // signature, 897-byte public key.
@@ -2324,7 +2637,12 @@ fn p2wpkh_input_is_migrated_to_a_falcon_512_witness() {
 fn p2wpkh_input_is_migrated_to_an_slh_dsa_128s_witness() {
     let tx = load_fixture("p2wpkh");
 
-    let migration = migrate(&tx, ParameterSet::SlhDsa128s).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::SlhDsa128s.sizes(),
+        &ParameterSet::SlhDsa128s.assumptions(),
+    )
+    .expect("valid transaction");
 
     // SLH-DSA-128s (FIPS 205, "small" parameter set): 7856-byte signature,
     // 32-byte public key.
@@ -2341,7 +2659,12 @@ fn p2wpkh_input_is_migrated_to_an_slh_dsa_128s_witness() {
 fn p2wpkh_input_is_migrated_to_an_ml_dsa_44_witness() {
     let tx = load_fixture("p2wpkh");
 
-    let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        &tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
 
     // ML-DSA-44 (FIPS 204): 2420-byte signature, 1312-byte public key.
     // Witness: 1 (item count) + (3 + 2420) + (3 + 1312) = 3739 WU, 1 WU per byte.
@@ -2471,7 +2794,7 @@ proptest! {
         (tx, removable) in mapped_tx_with_removable_weight()
     ) {
         let baseline = transaction_weight(&tx).expect("valid transaction");
-        let migration = migrate(&tx, ParameterSet::MlDsa44).expect("valid transaction");
+        let migration = migrate(&tx, ParameterSet::MlDsa44.sizes(), &ParameterSet::MlDsa44.assumptions()).expect("valid transaction");
         let migrated = migration.migrated.expect("every generated input is mapped");
 
         // Migration only ever adds a much larger PQ witness in place of the
@@ -2485,7 +2808,12 @@ proptest! {
 /// `(weight, vsize, pqdata bytes)` of a migration under each Pricing regime,
 /// in the order (a), (b), (c).
 fn regime_weights(tx: &[u8]) -> Vec<Option<(u64, u64, u64)>> {
-    let migration = migrate(tx, ParameterSet::MlDsa44).expect("valid transaction");
+    let migration = migrate(
+        tx,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
     [
         PricingRegime::Today,
         PricingRegime::OneToSix,

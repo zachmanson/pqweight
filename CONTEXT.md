@@ -87,6 +87,10 @@ _Avoid_: Algorithm, cipher
 A specific configuration of a Signature scheme with fixed signature and public key sizes, such as ML-DSA-44.
 _Avoid_: Variant, level
 
+**Signature sizes**:
+The two numbers a Migration template needs from a signer: signature bytes and public key bytes. A Parameter set has cited ones; user-supplied ones come from no spec and are stated as such wherever they are used. One fixed signature size per run, so a variable-length scheme is modelled at whatever size is given.
+_Avoid_: Custom parameter set, custom scheme
+
 **Signer**:
 What one row of the weight table signs with: a Parameter set, or SHRINCS at a stated signature count k (its k-th signature, stateful) or stateless. It fixes the signature size and the key bytes the leaf pushes. A stateful SHRINCS signature grows with k, so a SHRINCS Signer is never a Parameter set.
 _Avoid_: Parameter set (for SHRINCS rows), scheme

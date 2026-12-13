@@ -59,6 +59,46 @@ impl ParameterSet {
             Self::SlhDsa128s | Self::SlhDsa128f => 32,
         }
     }
+
+    /// This Parameter set's cited **Signature sizes**.
+    #[must_use]
+    pub fn sizes(self) -> SignatureSizes {
+        SignatureSizes {
+            signature: self.signature_size(),
+            public_key: self.public_key_size(),
+        }
+    }
+
+    /// The stated assumptions that come with this Parameter set's sizes, to
+    /// pass to [`migrate`] alongside [`ParameterSet::sizes`]. Only Falcon-512
+    /// has one: its padded signature size (ADR-0002).
+    #[must_use]
+    pub fn assumptions(self) -> Vec<String> {
+        match self {
+            Self::Falcon512 => vec![
+                "Falcon-512 signatures are padded to a fixed 666 bytes; real signatures are variable-length"
+                    .to_string(),
+            ],
+            Self::MlDsa44
+            | Self::MlDsa65
+            | Self::MlDsa87
+            | Self::SlhDsa128s
+            | Self::SlhDsa128f => Vec::new(),
+        }
+    }
+}
+
+/// **Signature sizes**: the two numbers a Migration template needs from a
+/// signer. A [`ParameterSet`] has cited ones ([`ParameterSet::sizes`]);
+/// user-supplied ones come from no spec and must be stated as such in the
+/// assumptions passed with them to [`migrate`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignatureSizes {
+    /// Signature size in bytes. One fixed size per run, so a variable-length
+    /// scheme is modelled at whatever size is given.
+    pub signature: u64,
+    /// Public key size in bytes, as pushed on-chain.
+    pub public_key: u64,
 }
 
 /// **Key exposure**: where an input's public key sat before this spend, as
@@ -298,7 +338,7 @@ pub struct Migration {
     pub exceeds_relay_limit: Option<bool>,
     /// The stated facts this migration relies on (ADR-0002): Bitcoin has no PQ
     /// opcode, so every template is an assumption, not an enforced rule.
-    pub assumptions: Vec<&'static str>,
+    pub assumptions: Vec<String>,
     /// What the migrated transaction's PQ signatures take up, for
     /// [`Migration::regime_weight`].
     pq_signatures: PqSignatures,
@@ -317,7 +357,7 @@ impl Migration {
 /// Bitcoin Core's `MAX_STANDARD_TX_WEIGHT`: relay policy, not a consensus rule.
 pub const RELAY_WEIGHT_LIMIT: u64 = 400_000;
 
-/// Assumptions every migration makes, regardless of parameter set.
+/// Assumptions every migration makes, regardless of Signature sizes.
 const BASE_ASSUMPTIONS: [&str; 3] = [
     "PQ outputs commit to a hash of the public key, as today's outputs do",
     "the 520-byte stack element limit (witness items and pushes inside a script) and sigop accounting are changed by a soft fork",
@@ -347,21 +387,18 @@ const P2TR_SCRIPT_PATH_ASSUMPTION: &str = "migrated script-path outputs commit t
 const P2TR_LEAF_ASSUMPTION: &str = "in a P2TR script-path leaf, every 32-byte push directly before CHECKSIG, CHECKSIGVERIFY or CHECKSIGADD is a public key and every 64 or 65-byte stack item is a signature; all other bytes are carried unchanged";
 
 /// The assumptions that apply, in a fixed order: the base assumptions every
-/// migration states, then any specific to this parameter set, then any specific
-/// to the spend types that were mapped. `contract_uses_checkmultisig` says
-/// whether a mapped contract's script contains `OP_CHECKMULTISIG(VERIFY)`,
-/// which the spend type alone doesn't record.
+/// migration states, then the ones that came with the **Signature sizes**,
+/// then any specific to the spend types that were mapped.
+/// `contract_uses_checkmultisig` says whether a mapped contract's script
+/// contains `OP_CHECKMULTISIG(VERIFY)`, which the spend type alone doesn't
+/// record.
 fn assumptions(
-    parameter_set: ParameterSet,
+    sizes_assumptions: &[String],
     inputs: &[InputResult],
     contract_uses_checkmultisig: bool,
-) -> Vec<&'static str> {
-    let mut assumptions: Vec<&'static str> = BASE_ASSUMPTIONS.to_vec();
-    if parameter_set == ParameterSet::Falcon512 {
-        assumptions.push(
-            "Falcon-512 signatures are padded to a fixed 666 bytes; real signatures are variable-length",
-        );
-    }
+) -> Vec<String> {
+    let mut assumptions = Vec::from(BASE_ASSUMPTIONS.map(str::to_string));
+    assumptions.extend_from_slice(sizes_assumptions);
     let spend_types = || {
         inputs.iter().filter_map(|input| match input {
             InputResult::Mapped { spend_type, .. } => Some(*spend_type),
@@ -372,13 +409,13 @@ fn assumptions(
     let is_multisig = spend_types().any(|spend_type| spend_type.threshold().is_some());
     let is_contract = spend_types().any(BaselineSpendType::is_contract);
     if is_multisig || is_contract {
-        assumptions.push(script_limits);
+        assumptions.push(script_limits.to_string());
     }
     if is_multisig || contract_uses_checkmultisig {
-        assumptions.push(checkmultisig_layout);
+        assumptions.push(checkmultisig_layout.to_string());
     }
     if spend_types().any(|spend_type| matches!(spend_type, BaselineSpendType::P2shMultisig(_))) {
-        assumptions.push(P2SH_MULTISIG_ASSUMPTION);
+        assumptions.push(P2SH_MULTISIG_ASSUMPTION.to_string());
     }
     if spend_types().any(|spend_type| {
         matches!(
@@ -386,11 +423,11 @@ fn assumptions(
             BaselineSpendType::P2trScriptPathSingleKey | BaselineSpendType::P2trScriptPathMultiKey
         )
     }) {
-        assumptions.push(P2TR_SCRIPT_PATH_ASSUMPTION);
-        assumptions.push(P2TR_LEAF_ASSUMPTION);
+        assumptions.push(P2TR_SCRIPT_PATH_ASSUMPTION.to_string());
+        assumptions.push(P2TR_LEAF_ASSUMPTION.to_string());
     }
     if is_contract {
-        assumptions.push(CONTRACT_ASSUMPTION);
+        assumptions.push(CONTRACT_ASSUMPTION.to_string());
     }
     assumptions
 }
@@ -398,12 +435,19 @@ fn assumptions(
 /// Segwit marker and flag.
 const MARKER_AND_FLAG_SIZE: u64 = 2;
 
-/// Migrates every input of a raw serialized transaction to `parameter_set`.
+/// Migrates every input of a raw serialized transaction to PQ signatures of
+/// the given **Signature sizes**. `sizes_assumptions` are the stated facts
+/// that come with those sizes (such as [`ParameterSet::assumptions`]); they
+/// go in [`Migration::assumptions`] after the base assumptions.
 ///
 /// # Errors
 ///
 /// Returns a [`ParseError`] if `bytes` is not a complete transaction.
-pub fn migrate(bytes: &[u8], parameter_set: ParameterSet) -> Result<Migration, ParseError> {
+pub fn migrate(
+    bytes: &[u8],
+    sizes: SignatureSizes,
+    sizes_assumptions: &[String],
+) -> Result<Migration, ParseError> {
     let tx = parser::parse(bytes)?;
 
     let mut inputs = Vec::new();
@@ -440,7 +484,7 @@ pub fn migrate(bytes: &[u8], parameter_set: ParameterSet) -> Result<Migration, P
                 let non_witness_size =
                     input_stripped_size(migrated_script_sig(spend_type, input.script_sig));
                 let witness_size = if migrated_is_segwit {
-                    migrated_witness_size(spend_type, parameter_set, input)
+                    migrated_witness_size(spend_type, sizes, input)
                 } else {
                     0
                 };
@@ -448,7 +492,7 @@ pub fn migrate(bytes: &[u8], parameter_set: ParameterSet) -> Result<Migration, P
                 migrated_witness_total += witness_size;
                 if migrated_is_segwit {
                     let (signatures, items) = migrated_signatures(spend_type, input);
-                    let signature = parameter_set.signature_size();
+                    let signature = sizes.signature;
                     let item = compact_size_len(signature) + signature;
                     pq_signatures.bytes += signatures * signature;
                     pq_signatures.item_bytes += signatures * item;
@@ -496,7 +540,7 @@ pub fn migrate(bytes: &[u8], parameter_set: ParameterSet) -> Result<Migration, P
             && contract_spend(input.witness.as_deref().unwrap_or(&[]))
                 .is_some_and(|contract| contract.uses_checkmultisig())
     });
-    let assumptions = assumptions(parameter_set, &inputs, contract_uses_checkmultisig);
+    let assumptions = assumptions(sizes_assumptions, &inputs, contract_uses_checkmultisig);
     Ok(Migration {
         inputs,
         migrated,
@@ -574,31 +618,29 @@ fn migrated_script_sig(spend_type: BaselineSpendType, original: &[u8]) -> &[u8] 
 /// keep the two in step.
 fn migrated_witness_size(
     spend_type: BaselineSpendType,
-    parameter_set: ParameterSet,
+    sizes: SignatureSizes,
     input: &ParsedInput<'_>,
 ) -> u64 {
     match spend_type {
         BaselineSpendType::P2wpkh
         | BaselineSpendType::P2trKeyPath
         | BaselineSpendType::P2shP2wpkh
-        | BaselineSpendType::P2pkh => template_witness_size(parameter_set),
+        | BaselineSpendType::P2pkh => template_witness_size(sizes),
         BaselineSpendType::PayToAnchor | BaselineSpendType::Coinbase => {
             witness_size(input.witness.as_deref().unwrap_or(&[]))
         }
         BaselineSpendType::P2wshMultisig(threshold)
         | BaselineSpendType::P2shP2wshMultisig(threshold)
-        | BaselineSpendType::P2shMultisig(threshold) => {
-            multisig_witness_size(threshold, parameter_set)
-        }
+        | BaselineSpendType::P2shMultisig(threshold) => multisig_witness_size(threshold, sizes),
         BaselineSpendType::P2trScriptPathSingleKey | BaselineSpendType::P2trScriptPathMultiKey => {
             leaf_spend(input.witness.as_deref().unwrap_or(&[]))
                 .expect("classified as a leaf spend")
-                .migrated_witness_size(parameter_set)
+                .migrated_witness_size(sizes)
         }
         BaselineSpendType::P2wshContract | BaselineSpendType::P2shP2wshContract => {
             contract_spend(input.witness.as_deref().unwrap_or(&[]))
                 .expect("classified as a contract spend")
-                .migrated_witness_size(parameter_set)
+                .migrated_witness_size(sizes)
         }
     }
 }
@@ -785,20 +827,20 @@ impl LeafSpend<'_> {
     /// keeping the leaf-version byte and the Merkle path (at least one hash:
     /// depth 1 is the shallowest valid P2MR spend). Every other byte is
     /// unchanged.
-    fn migrated_witness_size(&self, parameter_set: ParameterSet) -> u64 {
+    fn migrated_witness_size(&self, sizes: SignatureSizes) -> u64 {
         let item = |len: u64| compact_size_len(len) + len;
         let stack: u64 = self
             .stack
             .iter()
             .map(|stack_item| {
                 if is_schnorr_signature(stack_item) {
-                    item(parameter_set.signature_size())
+                    item(sizes.signature)
                 } else {
                     item(stack_item.len() as u64)
                 }
             })
             .sum();
-        let public_key = parameter_set.public_key_size();
+        let public_key = sizes.public_key;
         let keys = self.keys as u64;
         let leaf = self.leaf.len() as u64 - keys * (1 + 32)
             + keys * (push_opcode_len(public_key) + public_key);
@@ -953,15 +995,15 @@ impl ContractSpend<'_> {
     /// Bytes of the migrated witness `[stack items, script]`: every signature
     /// becomes a PQ signature, every public key (on the stack or pushed in the
     /// script) a PQ public key. Every other byte is unchanged.
-    fn migrated_witness_size(&self, parameter_set: ParameterSet) -> u64 {
+    fn migrated_witness_size(&self, sizes: SignatureSizes) -> u64 {
         let item = |len: u64| compact_size_len(len) + len;
-        let public_key = parameter_set.public_key_size();
+        let public_key = sizes.public_key;
         let stack: u64 = self
             .stack
             .iter()
             .map(|stack_item| {
                 if is_strict_der_signature(stack_item) {
-                    item(parameter_set.signature_size())
+                    item(sizes.signature)
                 } else if is_public_key(stack_item) {
                     item(public_key)
                 } else {
@@ -1241,11 +1283,11 @@ fn script_number_len(value: u8) -> u64 {
 /// Bytes of the literal-swap multisig template witness
 /// `[dummy, m PQ signatures, OP_m <n PQ keys> OP_n OP_CHECKMULTISIG]`: the item
 /// count plus each item with its compact-size length prefix.
-fn multisig_witness_size(threshold: MultisigThreshold, parameter_set: ParameterSet) -> u64 {
+fn multisig_witness_size(threshold: MultisigThreshold, sizes: SignatureSizes) -> u64 {
     let m = u64::from(threshold.m);
     let n = u64::from(threshold.n);
-    let signature = parameter_set.signature_size();
-    let public_key = parameter_set.public_key_size();
+    let signature = sizes.signature;
+    let public_key = sizes.public_key;
 
     let item_count = compact_size_len(m + 2);
     let dummy = 1;
@@ -1281,9 +1323,9 @@ fn is_p2sh_p2wsh_redeem_script_push(script_sig: &[u8]) -> bool {
 
 /// Bytes of the template witness `[pq_signature, pq_pubkey]`: the item count plus
 /// each item with its compact-size length prefix.
-fn template_witness_size(parameter_set: ParameterSet) -> u64 {
-    let signature = parameter_set.signature_size();
-    let public_key = parameter_set.public_key_size();
+fn template_witness_size(sizes: SignatureSizes) -> u64 {
+    let signature = sizes.signature;
+    let public_key = sizes.public_key;
     1 + compact_size_len(signature) + signature + compact_size_len(public_key) + public_key
 }
 

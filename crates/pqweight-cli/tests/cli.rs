@@ -156,6 +156,20 @@ fn migrate_command_prints_the_migrated_total_and_assumptions() {
 }
 
 #[test]
+fn migrate_command_states_falcon_padding_for_falcon_512_only() {
+    let fx = p2wpkh_fixture();
+
+    let falcon = run(&["migrate", "--scheme", "falcon-512", &fx.hex], None);
+    let ml_dsa = run(&["migrate", "--scheme", "ml-dsa-44", &fx.hex], None);
+
+    assert!(falcon.status.success(), "{}", stderr(&falcon));
+    assert!(ml_dsa.status.success(), "{}", stderr(&ml_dsa));
+    let padding = "Falcon-512 signatures are padded to a fixed 666 bytes";
+    assert!(stdout(&falcon).contains(padding), "{}", stdout(&falcon));
+    assert!(!stdout(&ml_dsa).contains(padding), "{}", stdout(&ml_dsa));
+}
+
+#[test]
 fn migrate_command_reports_fees_when_a_fee_rate_is_given() {
     let fx = p2wpkh_fixture();
 

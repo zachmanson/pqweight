@@ -18,7 +18,7 @@ fn oracle(name: &str) -> serde_json::Value {
 fn each_block_gets_a_row_with_its_hash_count_and_block_weight() {
     let lines = vec![block_line("regtest-block"), block_line("block-170")];
 
-    let result = aggregate_blocks(lines.into_iter(), ParameterSet::MlDsa44, None);
+    let result = aggregate_blocks(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
 
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     assert_eq!(result.blocks.len(), 2);
@@ -41,7 +41,7 @@ fn each_block_gets_a_row_with_its_hash_count_and_block_weight() {
 fn migrated_block_weight_is_the_header_and_count_plus_migrated_transaction_weights() {
     let result = aggregate_blocks(
         vec![block_line("regtest-block")].into_iter(),
-        ParameterSet::MlDsa44,
+        ParameterSet::MlDsa44.sizes(),
         None,
     );
 
@@ -73,8 +73,12 @@ fn totals_are_the_same_as_aggregating_the_transactions_one_per_line() {
     let transactions: Vec<String> = blocks.iter().flat_map(|b| transaction_lines(b)).collect();
     let rate = Some(pqweight::FeeRate::parse("2.5").unwrap());
 
-    let mut by_block = aggregate_blocks(blocks.into_iter(), ParameterSet::MlDsa44, rate);
-    let by_transaction = aggregate(transactions.into_iter(), ParameterSet::MlDsa44, rate);
+    let mut by_block = aggregate_blocks(blocks.into_iter(), ParameterSet::MlDsa44.sizes(), rate);
+    let by_transaction = aggregate(
+        transactions.into_iter(),
+        ParameterSet::MlDsa44.sizes(),
+        rate,
+    );
 
     assert_eq!(by_block.blocks.len(), 2);
     by_block.blocks.clear();
@@ -90,7 +94,7 @@ fn a_block_that_fails_verification_is_recorded_and_dropped_whole() {
     corrupted.push(if last == '0' { '1' } else { '0' });
     let lines = vec![corrupted, String::new(), block_line("block-170")];
 
-    let result = aggregate_blocks(lines.into_iter(), ParameterSet::MlDsa44, None);
+    let result = aggregate_blocks(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
 
     assert_eq!(result.errors.len(), 1);
     assert_eq!(result.errors[0].line, 1);

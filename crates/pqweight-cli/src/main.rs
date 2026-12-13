@@ -309,7 +309,7 @@ fn run_compare(args: &[String]) -> Result<String, String> {
     let migrations = PARAMETER_SETS
         .into_iter()
         .map(|parameter_set| {
-            pqweight::migrate(bytes, parameter_set)
+            pqweight::migrate(bytes, parameter_set.sizes(), &parameter_set.assumptions())
                 .map(|migration| (parameter_set, migration))
                 .map_err(|err| err.to_string())
         })
@@ -508,7 +508,8 @@ fn migrate_bytes(
     parameter_set: ParameterSet,
 ) -> Result<(TransactionWeight, Migration), String> {
     let baseline = pqweight::transaction_weight(bytes).map_err(|err| err.to_string())?;
-    let migration = pqweight::migrate(bytes, parameter_set).map_err(|err| err.to_string())?;
+    let migration = pqweight::migrate(bytes, parameter_set.sizes(), &parameter_set.assumptions())
+        .map_err(|err| err.to_string())?;
     Ok((baseline, migration))
 }
 
@@ -526,9 +527,9 @@ fn run_aggregate(args: &[String]) -> Result<String, String> {
 
     let lines = text.lines().map(str::to_string);
     let result = if blocks {
-        aggregate_blocks(lines, parameter_set, fee_rate)
+        aggregate_blocks(lines, parameter_set.sizes(), fee_rate)
     } else {
-        aggregate(lines, parameter_set, fee_rate)
+        aggregate(lines, parameter_set.sizes(), fee_rate)
     };
     if json {
         Ok(aggregate_json(&result, parameter_set, fee_rate, blocks))

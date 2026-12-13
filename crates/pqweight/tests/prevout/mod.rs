@@ -152,8 +152,12 @@ pub fn check_transaction(
     bytes: &[u8],
     prevouts: &[Option<Vec<u8>>],
 ) -> Result<Vec<InputCheck>, String> {
-    let migration =
-        migrate(bytes, ParameterSet::MlDsa44).map_err(|e| format!("pqweight: {e:?}"))?;
+    let migration = migrate(
+        bytes,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .map_err(|e| format!("pqweight: {e:?}"))?;
     let tx: Transaction =
         bitcoin::consensus::deserialize(bytes).map_err(|e| format!("rust-bitcoin: {e}"))?;
     if migration.inputs.len() != tx.input.len() {

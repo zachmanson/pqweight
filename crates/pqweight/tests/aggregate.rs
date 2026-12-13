@@ -83,7 +83,7 @@ fn baseline_and_migrated_totals_are_summed_across_two_fixtures() {
     // Migrated weight = 3*105 + 3846 = 4161, vsize = ceil(4161/4) = 1041.
     let lines = vec![fixture_hex("p2wpkh"), fixture_hex("p2sh-p2wpkh")];
 
-    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, None);
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
 
     assert_eq!(result.baseline.weight, 437 + 529);
     assert_eq!(result.baseline.vsize, 110 + 133);
@@ -106,7 +106,7 @@ fn a_malformed_line_is_recorded_and_does_not_abort_the_batch() {
         fixture_hex("p2sh-p2wpkh"),
     ];
 
-    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, None);
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
 
     assert_eq!(result.counts.parsed, 2);
     assert_eq!(result.counts.parse_errors, 1);
@@ -135,7 +135,7 @@ fn an_unmapped_input_counts_toward_baseline_but_is_excluded_from_the_migrated_to
     let unmapped_tx = segwit_tx(&[], &[&signature, &pubkey, &extra]);
     let lines = vec![fixture_hex("p2wpkh"), to_hex(&unmapped_tx)];
 
-    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, None);
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
 
     assert_eq!(result.counts.parsed, 2);
     assert_eq!(result.counts.fully_mapped, 1);
@@ -159,7 +159,7 @@ fn when_every_transaction_has_an_unmapped_input_the_migrated_total_is_none() {
     let unmapped_tx = segwit_tx(&[], &[&signature, &pubkey, &extra]);
     let lines = vec![to_hex(&unmapped_tx), to_hex(&unmapped_tx)];
 
-    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, None);
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
 
     assert_eq!(result.counts.parsed, 2);
     assert_eq!(result.counts.fully_mapped, 0);
@@ -178,7 +178,7 @@ fn fee_totals_sum_per_transaction_fees_not_the_fee_of_a_summed_vsize() {
     let rate = FeeRate::parse("1.25").expect("valid rate");
     let lines = vec![fixture_hex("p2wpkh"), fixture_hex("p2sh-p2wpkh")];
 
-    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, Some(rate));
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), Some(rate));
 
     let fees = result.fees.expect("a fee rate was given");
     assert_eq!(fees.baseline, 138 + 167);
@@ -196,7 +196,7 @@ fn breakdown_has_one_row_per_spend_type_and_unmapped_reason_in_order_of_first_ap
         fixture_hex("p2wpkh"),
     ];
 
-    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, None);
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
 
     assert_eq!(
         result.breakdown,
@@ -224,7 +224,7 @@ fn partially_mapped_transactions_have_their_own_baseline_totals() {
     // migrated-total rule by weight, not only by transaction count.
     let lines = vec![fixture_hex("p2wpkh"), fixture_hex("p2tr-keypath-annex")];
 
-    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, None);
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
 
     assert_eq!(result.partially_mapped.weight, 400);
     assert_eq!(result.partially_mapped.vsize, 100);
@@ -245,7 +245,7 @@ fn exposure_has_one_row_per_key_exposure_summing_its_inputs_and_counting_unmappe
         to_hex(&legacy_anchor_tx()),
     ];
 
-    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, None);
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
 
     let row = |key_exposure, mapped: (usize, u64, u64), unmapped: (usize, u64)| ExposureRow {
         key_exposure,
@@ -284,7 +284,7 @@ fn a_mapped_breakdown_row_has_added_weight_and_an_unmapped_one_has_none() {
         to_hex(&legacy_anchor_tx()),
     ];
 
-    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, None);
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
 
     let added: Vec<(BreakdownKind, Option<i64>)> = result
         .breakdown
@@ -340,7 +340,7 @@ fn regimes_sum_fully_mapped_transactions_each_rounded_and_priced_on_its_own() {
         fixture_hex("p2tr-keypath-annex"),
         fixture_hex("p2wsh-multisig"),
     ];
-    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, Some(rate));
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), Some(rate));
 
     let regimes = result.regimes.expect("two transactions are fully mapped");
     let summary: Vec<_> = regimes
@@ -360,7 +360,7 @@ fn regimes_sum_fully_mapped_transactions_each_rounded_and_priced_on_its_own() {
 #[test]
 fn regimes_are_absent_when_no_transaction_is_fully_mapped() {
     let lines = vec![fixture_hex("p2tr-keypath-annex")];
-    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44, None);
+    let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
     assert_eq!(result.regimes, None);
 }
 
@@ -368,7 +368,7 @@ fn regimes_are_absent_when_no_transaction_is_fully_mapped() {
 fn regime_fees_are_absent_without_a_fee_rate() {
     let result = aggregate(
         vec![fixture_hex("p2wpkh")].into_iter(),
-        ParameterSet::MlDsa44,
+        ParameterSet::MlDsa44.sizes(),
         None,
     );
     let regimes = result.regimes.expect("fully mapped");

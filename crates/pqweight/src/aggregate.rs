@@ -3,7 +3,7 @@
 //! spend.
 
 use crate::migration::{
-    BaselineSpendType, InputResult, KeyExposure, Migration, ParameterSet, UnmappedReason, migrate,
+    BaselineSpendType, InputResult, KeyExposure, Migration, SignatureSizes, UnmappedReason, migrate,
 };
 use crate::table::PricingRegime;
 use crate::{FeeRate, Hash256, TransactionWeight, fee, parse_block, transaction_weight};
@@ -183,13 +183,13 @@ pub struct BlockRow {
 /// still aggregated.
 pub fn aggregate(
     lines: impl Iterator<Item = String>,
-    parameter_set: ParameterSet,
+    sizes: SignatureSizes,
     fee_rate: Option<FeeRate>,
 ) -> AggregateResult {
     let mut sums = Sums::default();
     let mut errors = Vec::new();
     for (line, hex) in numbered_non_blank(lines) {
-        match crate::decode_hex(&hex).and_then(|bytes| measure(&bytes, parameter_set)) {
+        match crate::decode_hex(&hex).and_then(|bytes| measure(&bytes, sizes)) {
             Ok(tx) => sums.add(&tx, fee_rate),
             Err(message) => errors.push(AggregateError { line, message }),
         }
@@ -207,14 +207,14 @@ pub fn aggregate(
 /// are summed.
 pub fn aggregate_blocks(
     lines: impl Iterator<Item = String>,
-    parameter_set: ParameterSet,
+    sizes: SignatureSizes,
     fee_rate: Option<FeeRate>,
 ) -> AggregateResult {
     let mut sums = Sums::default();
     let mut errors = Vec::new();
     let mut blocks = Vec::new();
     for (line, hex) in numbered_non_blank(lines) {
-        match measure_block(&hex, parameter_set) {
+        match measure_block(&hex, sizes) {
             Ok((row, txs)) => {
                 for tx in &txs {
                     sums.add(tx, fee_rate);
@@ -243,18 +243,16 @@ struct Measured {
     migration: Migration,
 }
 
-fn measure(bytes: &[u8], parameter_set: ParameterSet) -> Result<Measured, String> {
+fn measure(bytes: &[u8], sizes: SignatureSizes) -> Result<Measured, String> {
     Ok(Measured {
         baseline: transaction_weight(bytes).map_err(|err| err.to_string())?,
-        migration: migrate(bytes, parameter_set).map_err(|err| err.to_string())?,
+        // No assumption lines: nothing here reads `Migration::assumptions`.
+        migration: migrate(bytes, sizes, &[]).map_err(|err| err.to_string())?,
     })
 }
 
 /// Verifies one block and measures all its transactions, or none.
-fn measure_block(
-    hex: &str,
-    parameter_set: ParameterSet,
-) -> Result<(BlockRow, Vec<Measured>), String> {
+fn measure_block(hex: &str, sizes: SignatureSizes) -> Result<(BlockRow, Vec<Measured>), String> {
     let bytes = crate::decode_hex(hex)?;
     let block = parse_block(&bytes).map_err(|err| err.to_string())?;
     let txs = block
@@ -262,7 +260,7 @@ fn measure_block(
         .iter()
         .enumerate()
         .map(|(index, tx)| {
-            measure(tx, parameter_set).map_err(|message| format!("transaction {index}: {message}"))
+            measure(tx, sizes).map_err(|message| format!("transaction {index}: {message}"))
         })
         .collect::<Result<Vec<_>, _>>()?;
     let partially_mapped = txs

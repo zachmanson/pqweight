@@ -85,8 +85,12 @@ pub fn measure_block_rust_bitcoin(bytes: &[u8]) -> Result<BlockMeasure, String> 
 /// it doesn't depend on the parameter set.
 pub fn measure_transaction_ours(bytes: &[u8]) -> Result<TransactionMeasure, String> {
     let weight = transaction_weight(bytes).map_err(|e| format!("pqweight: {e:?}"))?;
-    let migration =
-        migrate(bytes, ParameterSet::MlDsa44).map_err(|e| format!("pqweight: {e:?}"))?;
+    let migration = migrate(
+        bytes,
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .map_err(|e| format!("pqweight: {e:?}"))?;
     Ok(TransactionMeasure {
         weight: weight.weight,
         stripped_size: weight.stripped_size,
