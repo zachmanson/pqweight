@@ -2231,3 +2231,115 @@ fn custom_sizes_at_falcon_512_sizes_never_get_the_falcon_padding_line() {
     );
     assert!(!text.contains("Falcon-512 signatures are padded"), "{text}");
 }
+
+/// SHRINCS stateful at k=1 (548-byte signature, 48-byte key plus its flag
+/// byte), the README's example of user-supplied sizes.
+const SHRINCS_K1: [&str; 4] = ["--sig-bytes", "548", "--pk-bytes", "49"];
+const SHRINCS_K1_LABEL: &str = "custom (548 B sig, 49 B pk)";
+const SHRINCS_K1_ASSUMPTION: &str = "signature size 548 bytes and public key size 49 bytes are user-supplied, not taken from any spec";
+
+#[test]
+fn bare_hex_with_custom_sizes_adds_a_seventh_row_with_the_numbers_migrate_reports() {
+    let fx = p2wpkh_fixture();
+    let sizes = SHRINCS_K1;
+
+    let output = run(&[&sizes[..], &["--fee-rate", "10", &fx.hex]].concat(), None);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    let json = run(
+        &[
+            &["migrate"],
+            &sizes[..],
+            &["--fee-rate", "10", "--json", &fx.hex],
+        ]
+        .concat(),
+        None,
+    );
+    let json: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+    let row = row_after(&text, SHRINCS_K1_LABEL);
+    assert_eq!(
+        (number(row[0]), number(row[1]), number(row[3])),
+        (
+            json["migrated"]["weight"].as_u64().unwrap(),
+            json["migrated"]["vsize"].as_u64().unwrap(),
+            json["fee"]["pq"].as_u64().unwrap(),
+        ),
+        "{text}"
+    );
+    // today, the six Parameter sets, then the custom row last.
+    let labels: Vec<&str> = text
+        .lines()
+        .filter(|line| {
+            line.starts_with("today")
+                || line.starts_with("custom")
+                || SCHEMES.iter().any(|scheme| line.starts_with(scheme))
+        })
+        .collect();
+    assert_eq!(labels.len(), 8, "{text}");
+    assert!(labels[7].starts_with(SHRINCS_K1_LABEL), "{text}");
+    // The user-supplied line once, below the table.
+    assert_eq!(text.matches(SHRINCS_K1_ASSUMPTION).count(), 1, "{text}");
+    assert!(
+        text.find(SHRINCS_K1_ASSUMPTION) > text.find(labels[7]),
+        "{text}"
+    );
+}
+
+#[test]
+fn bare_hex_with_custom_sizes_on_a_partially_mapped_transaction_lists_the_custom_added_weight() {
+    let fx = fixture("bare-multisig");
+    let sizes = SHRINCS_K1;
+
+    let output = run(&[&sizes[..], &[fx.hex.as_str()]].concat(), None);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    let json = run(
+        &[&["migrate"], &sizes[..], &["--json", &fx.hex]].concat(),
+        None,
+    );
+    let json: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+    let added: u64 = json["inputs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|input| input["status"] == "mapped")
+        .map(|input| {
+            input["template_weight"].as_u64().unwrap() - input["baseline_weight"].as_u64().unwrap()
+        })
+        .sum();
+    assert_eq!(
+        number(row_after(&text, SHRINCS_K1_LABEL)[0]),
+        added,
+        "{text}"
+    );
+    assert_eq!(text.matches(SHRINCS_K1_ASSUMPTION).count(), 1, "{text}");
+}
+
+#[test]
+fn bare_hex_with_custom_sizes_and_no_mapped_input_states_no_user_supplied_sizes() {
+    let fx = fixture("p2pk");
+
+    let output = run(&[&SHRINCS_K1[..], &[fx.hex.as_str()]].concat(), None);
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(!text.contains("custom"), "{text}");
+    assert!(!text.contains("user-supplied"), "{text}");
+}
+
+#[test]
+fn help_shows_custom_sizes_on_the_front_door_and_that_they_add_a_row() {
+    let text = stdout(&run(&["--help"], None));
+
+    let front_door = text
+        .lines()
+        .find(|line| line.starts_with("usage: pqweight "))
+        .unwrap_or_else(|| panic!("no usage line in:\n{text}"));
+    assert!(
+        front_door.contains("--sig-bytes <N> --pk-bytes <M>"),
+        "{front_door}"
+    );
+    assert!(text.contains("adds a row"), "{text}");
+}

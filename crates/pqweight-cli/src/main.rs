@@ -77,13 +77,14 @@ fn help() -> String {
 
 --sig-bytes <N> --pk-bytes <M> stand in for --scheme: your own signature bytes
 and public key bytes as pushed on-chain, stated as user-supplied in the output.
+On pqweight <txid-or-hex> the pair adds a row to the comparison.
 
 Fetching by txid reveals the txid to the API server ({}). Use --api <url> or PQWEIGHT_API to use your own.",
         fetch::DEFAULT_API
     )
 }
 
-const USAGE: &str = "usage: pqweight [--scheme <scheme>] [--fee-rate <rate>] [--api <url>] [<txid-or-hex>]\n       pqweight weight [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] --json-lines [<path>]\n       pqweight aggregate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] [--json] [--blocks] [<path>]\n       pqweight move-cost [--json] <snapshot>\n       pqweight split-blocks [<path>]\n       pqweight table [--markdown | --json]";
+const USAGE: &str = "usage: pqweight [--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>] [--fee-rate <rate>] [--api <url>] [<txid-or-hex>]\n       pqweight weight [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] --json-lines [<path>]\n       pqweight aggregate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] [--json] [--blocks] [<path>]\n       pqweight move-cost [--json] <snapshot>\n       pqweight split-blocks [<path>]\n       pqweight table [--markdown | --json]";
 
 fn run_weight(args: &[String]) -> Result<String, String> {
     let (api, args) = take_api_arg(args)?;
@@ -375,10 +376,10 @@ fn migrate_json_lines(text: &str, sizes: Sizes, fee_rate: Option<FeeRate>) -> St
 
 /// `pqweight <txid-or-hex>`: the transaction under every Parameter set,
 /// today's rules only. The fee column uses `--fee-rate`, else a Fetched
-/// transaction's Paid fee rate, else is left out. With `--scheme` (or
-/// `--sig-bytes` and `--pk-bytes`) it is exactly `migrate` with the same flags
-/// (so no Paid fee rate default). `--json` is an error, with or without
-/// `--scheme`: the comparison has no JSON shape.
+/// transaction's Paid fee rate, else is left out. `--sig-bytes` and
+/// `--pk-bytes` add a last row for those sizes. With `--scheme` it is exactly
+/// `migrate` with the same flags (so no Paid fee rate default). `--json` is
+/// an error, with or without `--scheme`: the comparison has no JSON shape.
 fn run_compare(args: &[String]) -> Result<String, String> {
     let (api, own_args) = take_api_arg(args)?;
     let (sizes, fee_rate, positional) = parse_optional_sizes_and_fee_rate_args(&own_args)?;
@@ -397,15 +398,18 @@ fn run_compare(args: &[String]) -> Result<String, String> {
                 .to_string(),
         );
     }
-    if sizes.is_some() {
-        return run_migrate(args);
-    }
+    let user_supplied = match sizes {
+        Some(Sizes::ParameterSet(_)) => return run_migrate(args),
+        Some(Sizes::UserSupplied(_)) => sizes,
+        None => None,
+    };
     let input = read_transaction(&positional, api.as_deref())?;
     let bytes = &input.bytes;
     let baseline = pqweight::transaction_weight(bytes).map_err(|err| err.to_string())?;
     let migrations = PARAMETER_SETS
         .into_iter()
         .map(Sizes::ParameterSet)
+        .chain(user_supplied)
         .map(|sizes| {
             pqweight::migrate(bytes, sizes.signature_sizes(), &sizes.assumptions())
                 .map(|migration| (sizes, migration))
@@ -491,8 +495,9 @@ impl FeeColumn {
 }
 
 /// A Partially mapped transaction: which inputs are unmapped and why, then the
-/// Added weight of the mapped inputs per Parameter set. No fee: a fee for part
-/// of a transaction means nothing.
+/// Added weight of the mapped inputs for each entry of `migrations` (every
+/// Parameter set, then any user-supplied sizes). No fee: a fee for part of a
+/// transaction means nothing.
 fn compare_partial_human(migrations: &[(Sizes, Migration)]) -> String {
     let inputs = &migrations[0].1.inputs;
     let unmapped = unmapped_reasons(&migrations[0].1);
@@ -509,6 +514,7 @@ fn compare_partial_human(migrations: &[(Sizes, Migration)]) -> String {
     lines.extend(unmapped_notes(&unmapped));
 
     let mapped = inputs.len() - unmapped.len();
+    // No number below uses the sizes, so no user-supplied line either.
     if mapped == 0 {
         return lines.join("\n");
     }
@@ -525,6 +531,7 @@ fn compare_partial_human(migrations: &[(Sizes, Migration)]) -> String {
         ]);
     }
     lines.extend(aligned(&rows, ""));
+    lines.extend(user_supplied_assumptions(migrations));
     lines.join("\n")
 }
 
@@ -560,7 +567,8 @@ fn distinct<T: Copy + PartialEq>(items: &[T]) -> Vec<T> {
     seen
 }
 
-/// The comparison table: a today row, then one row per Parameter set.
+/// The comparison table: a today row, then one row per entry of `migrations`
+/// (every Parameter set, then any user-supplied sizes).
 fn compare_human(
     baseline: &TransactionWeight,
     migrations: &[(Sizes, Migration)],
@@ -593,9 +601,31 @@ fn compare_human(
         String::new(),
     ];
     lines.extend(aligned(&rows, ""));
+    lines.extend(user_supplied_assumptions(migrations));
     lines.push(String::new());
     lines.push(COMPARE_POINTER.to_string());
     lines.join("\n")
+}
+
+/// The Assumptions section under the comparison if `migrations` has
+/// user-supplied sizes, else nothing. The Parameter sets' own lines
+/// (Falcon-512's padding) are `migrate`'s to state.
+fn user_supplied_assumptions(migrations: &[(Sizes, Migration)]) -> Vec<String> {
+    let Some(sizes) = migrations
+        .iter()
+        .map(|(sizes, _)| *sizes)
+        .find(|sizes| matches!(sizes, Sizes::UserSupplied(_)))
+    else {
+        return Vec::new();
+    };
+    let mut lines = vec![String::new(), "assumptions".to_string()];
+    lines.extend(
+        sizes
+            .assumptions()
+            .into_iter()
+            .map(|assumption| format!("  - {assumption}")),
+    );
+    lines
 }
 
 const COMPARE_POINTER: &str = "hypothetical pricing (1:6 discount, pqdata area): pqweight table";

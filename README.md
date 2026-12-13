@@ -27,17 +27,17 @@ It fetches the transaction and shows how its weight, vsize and fee would change 
 There are also six commands. `weight` and `migrate` take one transaction as a txid or raw hex (see [By txid](#by-txid)); `aggregate` and `migrate --json-lines` take raw transactions as hex only, either as an argument or on stdin (`aggregate --blocks` takes raw blocks instead); `split-blocks` takes raw blocks; `move-cost` reads a UTXO snapshot file; `table` takes no input.
 
 ```
-pqweight [--scheme <scheme>] [--fee-rate <rate>] [--api <url>] [<txid-or-hex>]
+pqweight [--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>] [--fee-rate <rate>] [--api <url>] [<txid-or-hex>]
 pqweight weight [--json] [--api <url>] [<txid-or-hex>]
-pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [--api <url>] [<txid-or-hex>]
-pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]
-pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]
+pqweight migrate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] [--json] [--api <url>] [<txid-or-hex>]
+pqweight migrate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] --json-lines [<path>]
+pqweight aggregate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] [--json] [--blocks] [<path>]
 pqweight move-cost [--json] <snapshot>
 pqweight split-blocks [<path>]
 pqweight table [--markdown | --json]
 ```
 
-`<scheme>` is one of `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `falcon-512`, `slh-dsa-128s`, `slh-dsa-128f`. `<rate>` is in sat/vB and can be a decimal like `1.5`.
+`<scheme>` is one of `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `falcon-512`, `slh-dsa-128s`, `slh-dsa-128f`. `<rate>` is in sat/vB and can be a decimal like `1.5`. `--sig-bytes <N> --pk-bytes <M>` stand in for `--scheme` with your own sizes; see [Your own signature sizes](#your-own-signature-sizes).
 
 ### Weight of a transaction
 
@@ -133,13 +133,34 @@ When an Unmapped reason has a known explanation (so far only P2PK, whose output 
 
 ```sh
 $ pqweight migrate --scheme falcon-512 --json <a P2TR key-path spend>
-{"inputs":[{"status":"mapped","spend_type":"P2TR key-path","baseline_weight":230,"template_weight":1734,"key_exposure":"Exposed in output"}],"baseline":{"weight":396,"vsize":99,"stripped_size":82,"total_size":150},"migrated":{"weight":1900,"vsize":475,"stripped_size":82,"total_size":1654},"exceeds_relay_limit":false,"assumptions":[...]}
+{"scheme":"falcon-512","signature_sizes":{"signature":666,"public_key":897},"inputs":[{"status":"mapped","spend_type":"P2TR key-path","baseline_weight":230,"template_weight":1734,"key_exposure":"Exposed in output"}],"baseline":{"weight":396,"vsize":99,"stripped_size":82,"total_size":150},"migrated":{"weight":1900,"vsize":475,"stripped_size":82,"total_size":1654},"exceeds_relay_limit":false,"assumptions":[...]}
 ```
 
-`--json-lines` does the same for a file (or stdin) of one hex per line, printing one object per transaction with its line number first (`{"line":1,"inputs":...}`). A line that doesn't parse prints `{"line":N,"error":"..."}` and the rest still run. This is the per-transaction view behind `aggregate`'s totals, so "which transaction produced this?" is a `jq` filter away:
+`--json-lines` does the same for a file (or stdin) of one hex per line, printing one object per transaction with its line number first (`{"line":1,"scheme":...}`). A line that doesn't parse prints `{"line":N,"error":"..."}` and the rest still run. This is the per-transaction view behind `aggregate`'s totals, so "which transaction produced this?" is a `jq` filter away:
 
 ```sh
 pqweight migrate --scheme ml-dsa-44 --json-lines sample.txt | jq -c 'select(.migrated.weight > 100000) | .line'
+```
+
+### Your own signature sizes
+
+For a scheme pqweight doesn't ship, give its sizes instead of `--scheme`: `--sig-bytes <N>` is the signature, `--pk-bytes <M>` the public key as pushed on-chain, wherever the template puts it (a witness item, a leaf push, a multisig script). If the scheme prefixes the key with a flag byte, count it. Both flags or neither, never with `--scheme`. Each is a whole number of bytes from 1 to 4,000,000, and one size is used for every signature in the run.
+
+`migrate` and `aggregate` print their usual output labelled `custom (N B sig, M B pk)`, with `"scheme":"custom"` in JSON. On `pqweight <txid-or-hex>` the pair adds a last row to the comparison (or to the added weight list). The output states the sizes are user-supplied. For example, SHRINCS stateful with k=1 (548-byte signature, 48-byte key plus its flag byte):
+
+```sh
+$ pqweight --sig-bytes 548 --pk-bytes 49 --fee-rate 10 02000000000101...
+post-quantum weight by parameter set, under today's rules
+
+                             weight (WU)  vsize (vB)  x today  fee (sat, 10 sat/vB)
+today                                436         109     1.0x                 1,090
+...
+custom (548 B sig, 49 B pk)          932         233     2.1x                 2,330
+
+assumptions
+  - signature size 548 bytes and public key size 49 bytes are user-supplied, not taken from any spec
+
+hypothetical pricing (1:6 discount, pqdata area): pqweight table
 ```
 
 ### Totals over many transactions (whole blocks)

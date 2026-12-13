@@ -213,6 +213,42 @@ fn bare_txid_prices_every_parameter_set_at_the_paid_fee_rate() {
 }
 
 #[test]
+fn bare_txid_with_custom_sizes_prices_the_custom_row_at_the_paid_fee_rate() {
+    // 1,000 sat paid for 110 vB, as above.
+    let (stub, txid) = Stub::honest("p2wpkh", 1_000);
+
+    let output = run(
+        &[
+            "--sig-bytes",
+            "548",
+            "--pk-bytes",
+            "49",
+            "--api",
+            &stub.url,
+            &txid,
+        ],
+        None,
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    let custom = text
+        .lines()
+        .find(|line| line.starts_with("custom (548 B sig, 49 B pk)"))
+        .unwrap_or_else(|| panic!("no custom row in:\n{text}"));
+    // The custom template weighs 932 WU, 233 vB: 1,000 x 233 / 110 = 2,118.2,
+    // rounded up.
+    assert_eq!(custom.split_whitespace().last(), Some("2,119"), "{text}");
+    assert!(
+        text.trim_end().ends_with(&format!(
+            "fetched from {}; txid checked, witness and fee not verified",
+            stub.url
+        )),
+        "{text}"
+    );
+}
+
+#[test]
 fn bare_txid_with_a_fee_rate_is_the_hex_output_plus_where_it_came_from() {
     let (stub, txid) = Stub::honest("p2wpkh", 1_000);
 
