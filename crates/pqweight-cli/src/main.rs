@@ -9,8 +9,8 @@ use pqweight::{
     ExposureRow, FeeRate, Hash256, InputResult, KeyExposure, MAX_BLOCK_WEIGHT,
     MOVE_COST_ASSUMPTIONS, Migration, MoveCost, MoveCostRow, MoveCostTotals, MultisigThreshold,
     PQDATA_AREA_BYTES, ParameterSet, PricingRegime, RELAY_WEIGHT_LIMIT, RegimeTotals,
-    SnapshotHeader, TABLE_FEE_RATE, TableRow, TransactionWeight, UnmappedReason, aggregate,
-    aggregate_blocks, fee, read_snapshot, table,
+    SignatureSizes, SnapshotHeader, TABLE_FEE_RATE, TableRow, TransactionWeight, UnmappedReason,
+    aggregate, aggregate_blocks, fee, read_snapshot, table,
 };
 
 fn main() -> ExitCode {
@@ -75,12 +75,15 @@ fn help() -> String {
 
 {USAGE}
 
+--sig-bytes <N> --pk-bytes <M> stand in for --scheme: your own signature bytes
+and public key bytes as pushed on-chain, stated as user-supplied in the output.
+
 Fetching by txid reveals the txid to the API server ({}). Use --api <url> or PQWEIGHT_API to use your own.",
         fetch::DEFAULT_API
     )
 }
 
-const USAGE: &str = "usage: pqweight [--scheme <scheme>] [--fee-rate <rate>] [--api <url>] [<txid-or-hex>]\n       pqweight weight [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate --scheme <scheme> [--fee-rate <rate>] --json-lines [<path>]\n       pqweight aggregate --scheme <scheme> [--fee-rate <rate>] [--json] [--blocks] [<path>]\n       pqweight move-cost [--json] <snapshot>\n       pqweight split-blocks [<path>]\n       pqweight table [--markdown | --json]";
+const USAGE: &str = "usage: pqweight [--scheme <scheme>] [--fee-rate <rate>] [--api <url>] [<txid-or-hex>]\n       pqweight weight [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] [--json] [--api <url>] [<txid-or-hex>]\n       pqweight migrate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] --json-lines [<path>]\n       pqweight aggregate (--scheme <scheme> | --sig-bytes <N> --pk-bytes <M>) [--fee-rate <rate>] [--json] [--blocks] [<path>]\n       pqweight move-cost [--json] <snapshot>\n       pqweight split-blocks [<path>]\n       pqweight table [--markdown | --json]";
 
 fn run_weight(args: &[String]) -> Result<String, String> {
     let (api, args) = take_api_arg(args)?;
@@ -178,25 +181,82 @@ fn take_api_arg(args: &[String]) -> Result<(Option<String>, Vec<String>), String
     Ok((api, rest))
 }
 
-/// Parses the `--scheme <scheme>` and `--fee-rate <rate>` flags `migrate` and
-/// `aggregate` share, returning the parsed values and the remaining
-/// (non-flag) arguments. `--scheme` is required.
-fn parse_scheme_and_fee_rate_args(
-    args: &[String],
-) -> Result<(ParameterSet, Option<FeeRate>, Vec<&str>), String> {
-    let (parameter_set, fee_rate, positional) = parse_optional_scheme_and_fee_rate_args(args)?;
-    let parameter_set = parameter_set.ok_or("--scheme is required")?;
-    Ok((parameter_set, fee_rate, positional))
+/// Where a run's Signature sizes come from: a Parameter set's cited ones
+/// (`--scheme`) or the user's (`--sig-bytes` and `--pk-bytes`).
+#[derive(Debug, Clone, Copy)]
+enum Sizes {
+    ParameterSet(ParameterSet),
+    UserSupplied(SignatureSizes),
 }
 
-/// `--scheme` if given, `--fee-rate` if given, and the remaining arguments.
-type OptionalSchemeArgs<'a> = (Option<ParameterSet>, Option<FeeRate>, Vec<&'a str>);
+impl Sizes {
+    /// The two numbers a Migration template uses.
+    fn signature_sizes(self) -> SignatureSizes {
+        match self {
+            Self::ParameterSet(parameter_set) => parameter_set.sizes(),
+            Self::UserSupplied(sizes) => sizes,
+        }
+    }
 
-/// [`parse_scheme_and_fee_rate_args`] with `--scheme` optional.
-fn parse_optional_scheme_and_fee_rate_args(
+    /// The Assumptions lines that come with these sizes: the Parameter set's
+    /// own, or that the user supplied them.
+    fn assumptions(self) -> Vec<String> {
+        match self {
+            Self::ParameterSet(parameter_set) => parameter_set.assumptions(),
+            Self::UserSupplied(sizes) => vec![format!(
+                "signature size {} bytes and public key size {} bytes are user-supplied, not taken from any spec",
+                sizes.signature, sizes.public_key
+            )],
+        }
+    }
+
+    /// The name human output gives these sizes, such as `ml-dsa-44` or
+    /// `custom (2420 B sig, 1312 B pk)`.
+    fn label(self) -> String {
+        match self {
+            Self::ParameterSet(parameter_set) => scheme_name(parameter_set).to_string(),
+            Self::UserSupplied(sizes) => {
+                format!(
+                    "custom ({} B sig, {} B pk)",
+                    sizes.signature, sizes.public_key
+                )
+            }
+        }
+    }
+
+    /// The `"scheme"` value in JSON output: the numbers are in
+    /// `"signature_sizes"`, so user-supplied sizes are just `custom`.
+    fn json_name(self) -> &'static str {
+        match self {
+            Self::ParameterSet(parameter_set) => scheme_name(parameter_set),
+            Self::UserSupplied(_) => "custom",
+        }
+    }
+}
+
+/// Parses the `--scheme <scheme>` (or `--sig-bytes <N> --pk-bytes <M>`) and
+/// `--fee-rate <rate>` flags `migrate` and `aggregate` share, returning the
+/// parsed values and the remaining (non-flag) arguments. `--scheme` or the
+/// size pair is required.
+fn parse_sizes_and_fee_rate_args(
     args: &[String],
-) -> Result<OptionalSchemeArgs<'_>, String> {
+) -> Result<(Sizes, Option<FeeRate>, Vec<&str>), String> {
+    let (sizes, fee_rate, positional) = parse_optional_sizes_and_fee_rate_args(args)?;
+    let sizes = sizes.ok_or("--scheme (or --sig-bytes and --pk-bytes) is required")?;
+    Ok((sizes, fee_rate, positional))
+}
+
+/// The sizes if `--scheme` or the size pair was given, `--fee-rate` if
+/// given, and the remaining arguments.
+type OptionalSizesArgs<'a> = (Option<Sizes>, Option<FeeRate>, Vec<&'a str>);
+
+/// [`parse_sizes_and_fee_rate_args`] with the sizes optional.
+fn parse_optional_sizes_and_fee_rate_args(
+    args: &[String],
+) -> Result<OptionalSizesArgs<'_>, String> {
     let mut scheme = None;
+    let mut sig_bytes = None;
+    let mut pk_bytes = None;
     let mut fee_rate_arg = None;
     let mut positional = Vec::new();
     let mut iter = args.iter();
@@ -205,19 +265,59 @@ fn parse_optional_scheme_and_fee_rate_args(
             "--scheme" => {
                 scheme = Some(iter.next().ok_or("--scheme needs a value")?.as_str());
             }
+            "--sig-bytes" => {
+                sig_bytes = Some(iter.next().ok_or("--sig-bytes needs a value")?.as_str());
+            }
+            "--pk-bytes" => {
+                pk_bytes = Some(iter.next().ok_or("--pk-bytes needs a value")?.as_str());
+            }
             "--fee-rate" => {
                 fee_rate_arg = Some(iter.next().ok_or("--fee-rate needs a value")?.as_str());
             }
             other => positional.push(other),
         }
     }
-    let parameter_set = scheme.map(parse_scheme).transpose()?;
+    let sizes = match (scheme, sig_bytes, pk_bytes) {
+        (Some(scheme), None, None) => Some(Sizes::ParameterSet(parse_scheme(scheme)?)),
+        (None, Some(signature), Some(public_key)) => Some(Sizes::UserSupplied(SignatureSizes {
+            signature: parse_size("--sig-bytes", signature)?,
+            public_key: parse_size("--pk-bytes", public_key)?,
+        })),
+        (None, None, None) => None,
+        (Some(_), _, _) => {
+            return Err("--scheme can't be given with --sig-bytes or --pk-bytes".to_string());
+        }
+        (None, Some(_), None) => return Err("--sig-bytes needs --pk-bytes too".to_string()),
+        (None, None, Some(_)) => return Err("--pk-bytes needs --sig-bytes too".to_string()),
+    };
     let fee_rate = fee_rate_arg
         .map(|rate| {
             FeeRate::parse(rate).map_err(|err| format!("invalid fee rate {rate:?}: {err:?}"))
         })
         .transpose()?;
-    Ok((parameter_set, fee_rate, positional))
+    Ok((sizes, fee_rate, positional))
+}
+
+/// The most `--sig-bytes` or `--pk-bytes` takes. A witness byte weighs 1 WU,
+/// so a signature or key any bigger couldn't fit in a block's 4,000,000 WU
+/// under today's rules. The cap also keeps `inputs x size` far from
+/// overflowing a `u64`.
+const MAX_SIZE_BYTES: u64 = MAX_BLOCK_WEIGHT;
+
+/// A `--sig-bytes` or `--pk-bytes` value: a whole number of bytes from 1 to
+/// [`MAX_SIZE_BYTES`].
+fn parse_size(flag: &str, value: &str) -> Result<u64, String> {
+    // Digits only: `u64::from_str` would also take a leading `+`.
+    Some(value)
+        .filter(|value| value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse().ok())
+        .filter(|size| (1..=MAX_SIZE_BYTES).contains(size))
+        .ok_or_else(|| {
+            format!(
+                "invalid {flag} {value:?}: expected a whole number of bytes from 1 to {}",
+                grouped(MAX_SIZE_BYTES)
+            )
+        })
 }
 
 fn run_migrate(args: &[String]) -> Result<String, String> {
@@ -229,22 +329,22 @@ fn run_migrate(args: &[String]) -> Result<String, String> {
         .filter(|arg| *arg != "--json" && *arg != "--json-lines")
         .cloned()
         .collect();
-    let (parameter_set, fee_rate, positional) = parse_scheme_and_fee_rate_args(&args)?;
+    let (sizes, fee_rate, positional) = parse_sizes_and_fee_rate_args(&args)?;
 
     if json_lines {
         if api.is_some() {
             return Err("--json-lines reads hex only, so --api doesn't apply".to_string());
         }
         let text = read_path_or_stdin(&positional)?;
-        return Ok(migrate_json_lines(&text, parameter_set, fee_rate));
+        return Ok(migrate_json_lines(&text, sizes, fee_rate));
     }
 
     let input = read_transaction(&positional, api.as_deref())?;
-    let (baseline, migration) = migrate_bytes(&input.bytes, parameter_set)?;
+    let (baseline, migration) = migrate_bytes(&input.bytes, sizes)?;
     let output = if json {
-        migrate_json(None, &baseline, &migration, fee_rate)
+        migrate_json(None, sizes, &baseline, &migration, fee_rate)
     } else {
-        migrate_human(&baseline, &migration, parameter_set, fee_rate)
+        migrate_human(&baseline, &migration, sizes, fee_rate)
     };
     Ok(with_source(output, input.fetched.as_ref(), json, false))
 }
@@ -253,18 +353,14 @@ fn run_migrate(args: &[String]) -> Result<String, String> {
 /// with `"line":N` (N 1-indexed, counting blank lines) as its first field. A
 /// line that fails prints `{"line":N,"error":"..."}` and the batch continues,
 /// as in `aggregate`.
-fn migrate_json_lines(
-    text: &str,
-    parameter_set: ParameterSet,
-    fee_rate: Option<FeeRate>,
-) -> String {
+fn migrate_json_lines(text: &str, sizes: Sizes, fee_rate: Option<FeeRate>) -> String {
     text.lines()
         .enumerate()
         .filter(|(_, line)| !line.trim().is_empty())
         .map(|(index, line)| {
-            match decode_hex(line.trim()).and_then(|bytes| migrate_bytes(&bytes, parameter_set)) {
+            match decode_hex(line.trim()).and_then(|bytes| migrate_bytes(&bytes, sizes)) {
                 Ok((baseline, migration)) => {
-                    migrate_json(Some(index + 1), &baseline, &migration, fee_rate)
+                    migrate_json(Some(index + 1), sizes, &baseline, &migration, fee_rate)
                 }
                 Err(message) => format!(
                     r#"{{"line":{},"error":{}}}"#,
@@ -279,12 +375,13 @@ fn migrate_json_lines(
 
 /// `pqweight <txid-or-hex>`: the transaction under every Parameter set,
 /// today's rules only. The fee column uses `--fee-rate`, else a Fetched
-/// transaction's Paid fee rate, else is left out. With `--scheme` it is
-/// exactly `migrate --scheme` (so no Paid fee rate default). `--json` is an
-/// error, with or without `--scheme`: the comparison has no JSON shape.
+/// transaction's Paid fee rate, else is left out. With `--scheme` (or
+/// `--sig-bytes` and `--pk-bytes`) it is exactly `migrate` with the same flags
+/// (so no Paid fee rate default). `--json` is an error, with or without
+/// `--scheme`: the comparison has no JSON shape.
 fn run_compare(args: &[String]) -> Result<String, String> {
     let (api, own_args) = take_api_arg(args)?;
-    let (parameter_set, fee_rate, positional) = parse_optional_scheme_and_fee_rate_args(&own_args)?;
+    let (sizes, fee_rate, positional) = parse_optional_sizes_and_fee_rate_args(&own_args)?;
     // A mistyped command first, so `wieght --json` says what went wrong.
     if let Some(word) = positional.first().filter(|arg| is_command_like(arg)) {
         if COMMANDS.contains(word) {
@@ -300,7 +397,7 @@ fn run_compare(args: &[String]) -> Result<String, String> {
                 .to_string(),
         );
     }
-    if parameter_set.is_some() {
+    if sizes.is_some() {
         return run_migrate(args);
     }
     let input = read_transaction(&positional, api.as_deref())?;
@@ -308,9 +405,10 @@ fn run_compare(args: &[String]) -> Result<String, String> {
     let baseline = pqweight::transaction_weight(bytes).map_err(|err| err.to_string())?;
     let migrations = PARAMETER_SETS
         .into_iter()
-        .map(|parameter_set| {
-            pqweight::migrate(bytes, parameter_set.sizes(), &parameter_set.assumptions())
-                .map(|migration| (parameter_set, migration))
+        .map(Sizes::ParameterSet)
+        .map(|sizes| {
+            pqweight::migrate(bytes, sizes.signature_sizes(), &sizes.assumptions())
+                .map(|migration| (sizes, migration))
                 .map_err(|err| err.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -395,7 +493,7 @@ impl FeeColumn {
 /// A Partially mapped transaction: which inputs are unmapped and why, then the
 /// Added weight of the mapped inputs per Parameter set. No fee: a fee for part
 /// of a transaction means nothing.
-fn compare_partial_human(migrations: &[(ParameterSet, Migration)]) -> String {
+fn compare_partial_human(migrations: &[(Sizes, Migration)]) -> String {
     let inputs = &migrations[0].1.inputs;
     let unmapped = unmapped_reasons(&migrations[0].1);
     let reasons: Vec<&str> = distinct(&unmapped)
@@ -420,9 +518,9 @@ fn compare_partial_human(migrations: &[(ParameterSet, Migration)]) -> String {
         if mapped == 1 { "" } else { "s" }
     ));
     let mut rows = vec![cells(&["", "added weight (WU)"])];
-    for (parameter_set, migration) in migrations {
+    for (sizes, migration) in migrations {
         rows.push(vec![
-            scheme_name(*parameter_set).to_string(),
+            sizes.label(),
             grouped_signed(mapped_added_weight(migration)),
         ]);
     }
@@ -465,7 +563,7 @@ fn distinct<T: Copy + PartialEq>(items: &[T]) -> Vec<T> {
 /// The comparison table: a today row, then one row per Parameter set.
 fn compare_human(
     baseline: &TransactionWeight,
-    migrations: &[(ParameterSet, Migration)],
+    migrations: &[(Sizes, Migration)],
     fee_column: Option<&FeeColumn>,
 ) -> String {
     let mut header = cells(&["", "weight (WU)", "vsize (vB)", "x today"]);
@@ -485,9 +583,9 @@ fn compare_human(
         row
     };
     let mut rows = vec![header, row("today", baseline)];
-    for (parameter_set, migration) in migrations {
+    for (sizes, migration) in migrations {
         if let Some(total) = &migration.migrated {
-            rows.push(row(scheme_name(*parameter_set), total));
+            rows.push(row(&sizes.label(), total));
         }
     }
     let mut lines = vec![
@@ -503,12 +601,9 @@ fn compare_human(
 const COMPARE_POINTER: &str = "hypothetical pricing (1:6 discount, pqdata area): pqweight table";
 
 /// One transaction's weight today and its migration.
-fn migrate_bytes(
-    bytes: &[u8],
-    parameter_set: ParameterSet,
-) -> Result<(TransactionWeight, Migration), String> {
+fn migrate_bytes(bytes: &[u8], sizes: Sizes) -> Result<(TransactionWeight, Migration), String> {
     let baseline = pqweight::transaction_weight(bytes).map_err(|err| err.to_string())?;
-    let migration = pqweight::migrate(bytes, parameter_set.sizes(), &parameter_set.assumptions())
+    let migration = pqweight::migrate(bytes, sizes.signature_sizes(), &sizes.assumptions())
         .map_err(|err| err.to_string())?;
     Ok((baseline, migration))
 }
@@ -521,20 +616,20 @@ fn run_aggregate(args: &[String]) -> Result<String, String> {
         .filter(|arg| *arg != "--json" && *arg != "--blocks")
         .cloned()
         .collect();
-    let (parameter_set, fee_rate, positional) = parse_scheme_and_fee_rate_args(&args)?;
+    let (sizes, fee_rate, positional) = parse_sizes_and_fee_rate_args(&args)?;
 
     let text = read_path_or_stdin(&positional)?;
 
     let lines = text.lines().map(str::to_string);
     let result = if blocks {
-        aggregate_blocks(lines, parameter_set.sizes(), fee_rate)
+        aggregate_blocks(lines, sizes.signature_sizes(), fee_rate)
     } else {
-        aggregate(lines, parameter_set.sizes(), fee_rate)
+        aggregate(lines, sizes.signature_sizes(), fee_rate)
     };
     if json {
-        Ok(aggregate_json(&result, parameter_set, fee_rate, blocks))
+        Ok(aggregate_json(&result, sizes, fee_rate, blocks))
     } else {
-        Ok(aggregate_human(&result, blocks))
+        Ok(aggregate_human(&result, sizes, blocks))
     }
 }
 
@@ -889,7 +984,7 @@ fn move_cost_human(header: &SnapshotHeader, cost: &MoveCost) -> String {
 /// fee rate echoed so a saved file says what produced it.
 fn aggregate_json(
     result: &AggregateResult,
-    parameter_set: ParameterSet,
+    sizes: Sizes,
     fee_rate: Option<FeeRate>,
     blocks: bool,
 ) -> String {
@@ -953,8 +1048,9 @@ fn aggregate_json(
         String::new()
     };
     format!(
-        r#"{{"scheme":"{}","fee_rate":{},"counts":{{"parsed":{},"fully_mapped":{},"partially_mapped":{},"unmapped_inputs":{},"parse_errors":{}}},"baseline":{},"migrated":{migrated},"partially_mapped":{}{fee_field},"regimes":{regimes},"breakdown":[{}],"key_exposure":[{}]{blocks_field},"errors":[{}]}}"#,
-        scheme_name(parameter_set),
+        r#"{{"scheme":"{}","signature_sizes":{},"fee_rate":{},"counts":{{"parsed":{},"fully_mapped":{},"partially_mapped":{},"unmapped_inputs":{},"parse_errors":{}}},"baseline":{},"migrated":{migrated},"partially_mapped":{}{fee_field},"regimes":{regimes},"breakdown":[{}],"key_exposure":[{}]{blocks_field},"errors":[{}]}}"#,
+        sizes.json_name(),
+        signature_sizes_json(sizes.signature_sizes()),
         fee_rate.map_or_else(|| "null".to_string(), |rate| rate.to_string()),
         counts.parsed,
         counts.fully_mapped,
@@ -1126,7 +1222,7 @@ fn sorted_breakdown(breakdown: &[BreakdownRow]) -> Vec<&BreakdownRow> {
     mapped
 }
 
-fn aggregate_human(result: &AggregateResult, blocks: bool) -> String {
+fn aggregate_human(result: &AggregateResult, sizes: Sizes, blocks: bool) -> String {
     let mut lines = vec![
         format!("transactions parsed: {}", result.counts.parsed),
         format!("fully mapped: {}", result.counts.fully_mapped),
@@ -1178,6 +1274,14 @@ fn aggregate_human(result: &AggregateResult, blocks: bool) -> String {
         lines.push("errors:".to_string());
         for error in &result.errors {
             lines.push(format!("- line {}: {}", error.line, error.message));
+        }
+    }
+    // Nothing else here names the sizes, so user-supplied ones say so. A
+    // Parameter set's own lines (Falcon-512's padding) are `migrate`'s to state.
+    if let Sizes::UserSupplied(_) = sizes {
+        lines.push("assumptions".to_string());
+        for assumption in sizes.assumptions() {
+            lines.push(format!("  - {assumption}"));
         }
     }
     lines.join("\n")
@@ -1479,7 +1583,7 @@ fn spend_type_label(spend_type: BaselineSpendType) -> String {
 fn migrate_human(
     baseline: &TransactionWeight,
     migration: &Migration,
-    parameter_set: ParameterSet,
+    sizes: Sizes,
     fee_rate: Option<FeeRate>,
 ) -> String {
     let migrated = migration.migrated.as_ref();
@@ -1492,7 +1596,7 @@ fn migrate_human(
         )
     });
 
-    let mut lines = vec![migrate_summary(baseline, migration, parameter_set, fees)];
+    let mut lines = vec![migrate_summary(baseline, migration, sizes, fees)];
 
     // Today vs post-quantum; "-" where there's no migrated total.
     let pq = |value: Option<u64>| value.map_or_else(dash, grouped);
@@ -1578,10 +1682,10 @@ fn unmapped_note(reason: UnmappedReason) -> Option<&'static str> {
 fn migrate_summary(
     baseline: &TransactionWeight,
     migration: &Migration,
-    parameter_set: ParameterSet,
+    sizes: Sizes,
     fees: Option<(FeeRate, u64, Option<u64>)>,
 ) -> String {
-    let scheme = scheme_name(parameter_set);
+    let scheme = sizes.label();
     let Some(total) = &migration.migrated else {
         let unmapped = migration
             .inputs
@@ -1675,6 +1779,7 @@ fn times(part: u64, whole: u64) -> String {
 /// in a `--json-lines` batch, printed as the first field.
 fn migrate_json(
     line: Option<usize>,
+    sizes: Sizes,
     baseline: &TransactionWeight,
     migration: &Migration,
     fee_rate: Option<FeeRate>,
@@ -1754,10 +1859,21 @@ fn migrate_json(
 
     let line_field = line.map_or_else(String::new, |line| format!(r#""line":{line},"#));
     format!(
-        r#"{{{line_field}"inputs":[{}],"baseline":{},"migrated":{migrated},"regimes":{regimes},"exceeds_relay_limit":{exceeds_relay_limit},"assumptions":[{}]{fee_field}}}"#,
+        r#"{{{line_field}"scheme":"{}","signature_sizes":{},"inputs":[{}],"baseline":{},"migrated":{migrated},"regimes":{regimes},"exceeds_relay_limit":{exceeds_relay_limit},"assumptions":[{}]{fee_field}}}"#,
+        sizes.json_name(),
+        signature_sizes_json(sizes.signature_sizes()),
         inputs.join(","),
         weight_json(baseline),
         assumptions.join(","),
+    )
+}
+
+/// `{"signature":N,"public_key":M}`, as every `migrate --json` and
+/// `aggregate --json` result echoes the sizes it used.
+fn signature_sizes_json(sizes: SignatureSizes) -> String {
+    format!(
+        r#"{{"signature":{},"public_key":{}}}"#,
+        sizes.signature, sizes.public_key
     )
 }
 

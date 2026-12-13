@@ -997,6 +997,7 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
         json,
         serde_json::json!({
             "scheme": "ml-dsa-44",
+            "signature_sizes": {"signature": 2420, "public_key": 1312},
             "fee_rate": 1.5,
             "counts": {"parsed": 3, "fully_mapped": 2, "partially_mapped": 1,
                        "unmapped_inputs": 1, "parse_errors": 1},
@@ -1905,4 +1906,328 @@ fn a_flag_before_a_command_says_to_put_flags_after_it() {
         );
         assert!(!text.contains("unknown command"), "{args:?}: {text}");
     }
+}
+
+/// The custom label and Assumptions line for ML-DSA-44's sizes, given as
+/// `--sig-bytes 2420 --pk-bytes 1312` (FIPS 204 Table 2).
+const CUSTOM_ML_DSA_44: [&str; 4] = ["--sig-bytes", "2420", "--pk-bytes", "1312"];
+const CUSTOM_ML_DSA_44_LABEL: &str = "custom (2420 B sig, 1312 B pk)";
+const CUSTOM_ML_DSA_44_ASSUMPTION: &str = "signature size 2420 bytes and public key size 1312 bytes are user-supplied, not taken from any spec";
+
+#[test]
+fn migrate_with_ml_dsa_44_sizes_given_by_hand_matches_migrate_with_ml_dsa_44() {
+    // A single-key input and a multisig one, which pushes every key.
+    for name in ["p2wpkh", "p2wsh-multisig"] {
+        let fx = fixture(name);
+        let mut args = vec!["migrate"];
+        args.extend(CUSTOM_ML_DSA_44);
+        args.extend(["--fee-rate", "2", &fx.hex]);
+
+        let custom = run(&args, None);
+        let builtin = run(
+            &[
+                "migrate",
+                "--scheme",
+                "ml-dsa-44",
+                "--fee-rate",
+                "2",
+                &fx.hex,
+            ],
+            None,
+        );
+
+        assert!(custom.status.success(), "{name}: {}", stderr(&custom));
+        let custom = stdout(&custom);
+        assert!(
+            custom.starts_with(&format!("{CUSTOM_ML_DSA_44_LABEL}: ")),
+            "{name}: {custom}"
+        );
+        let assumption = format!("  - {CUSTOM_ML_DSA_44_ASSUMPTION}\n");
+        assert!(custom.contains(&assumption), "{name}: {custom}");
+        // Only the label and the Assumptions line differ.
+        assert_eq!(
+            custom
+                .replacen(CUSTOM_ML_DSA_44_LABEL, "ml-dsa-44", 1)
+                .replacen(&assumption, "", 1),
+            stdout(&builtin),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn migrate_json_with_ml_dsa_44_sizes_given_by_hand_differs_only_in_scheme_and_assumptions() {
+    let fx = fixture("p2wsh-multisig");
+    let mut args = vec!["migrate", "--json"];
+    args.extend(CUSTOM_ML_DSA_44);
+    args.extend(["--fee-rate", "2", &fx.hex]);
+
+    let custom = run(&args, None);
+    let builtin = run(
+        &[
+            "migrate",
+            "--scheme",
+            "ml-dsa-44",
+            "--json",
+            "--fee-rate",
+            "2",
+            &fx.hex,
+        ],
+        None,
+    );
+
+    assert!(custom.status.success(), "{}", stderr(&custom));
+    let mut custom: serde_json::Value = serde_json::from_str(&stdout(&custom)).unwrap();
+    let builtin: serde_json::Value = serde_json::from_str(&stdout(&builtin)).unwrap();
+    assert_eq!(custom["scheme"], "custom");
+    assert_eq!(builtin["scheme"], "ml-dsa-44");
+    let sizes = serde_json::json!({"signature": 2420, "public_key": 1312});
+    assert_eq!(custom["signature_sizes"], sizes);
+    assert_eq!(builtin["signature_sizes"], sizes);
+    let assumptions = custom["assumptions"].as_array_mut().unwrap();
+    let position = assumptions
+        .iter()
+        .position(|a| a == CUSTOM_ML_DSA_44_ASSUMPTION)
+        .expect("the user-supplied line");
+    assumptions.remove(position);
+    custom["scheme"] = builtin["scheme"].clone();
+    assert_eq!(custom, builtin);
+}
+
+#[test]
+fn migrate_json_lines_names_the_scheme_and_its_sizes_on_every_line() {
+    let fx = p2wpkh_fixture();
+    let lines = format!("{}\n{}\n", fx.hex, fx.hex);
+
+    let mut args = vec!["migrate", "--json-lines"];
+    args.extend(CUSTOM_ML_DSA_44);
+    let custom = run(&args, Some(&lines));
+    let falcon = run(
+        &["migrate", "--scheme", "falcon-512", "--json-lines"],
+        Some(&lines),
+    );
+
+    assert!(custom.status.success(), "{}", stderr(&custom));
+    for line in stdout(&custom).lines() {
+        let json: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(json["scheme"], "custom", "{line}");
+        assert_eq!(json["signature_sizes"]["signature"], 2420, "{line}");
+        assert_eq!(json["signature_sizes"]["public_key"], 1312, "{line}");
+    }
+    // Falcon-512: 666-byte padded signature (round-3 spec Table 3.3), 897-byte key.
+    for line in stdout(&falcon).lines() {
+        let json: serde_json::Value = serde_json::from_str(line).unwrap();
+        assert_eq!(json["scheme"], "falcon-512", "{line}");
+        assert_eq!(
+            json["signature_sizes"],
+            serde_json::json!({"signature": 666, "public_key": 897}),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn aggregate_with_ml_dsa_44_sizes_given_by_hand_matches_aggregate_with_ml_dsa_44() {
+    // The input of aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors:
+    // fully mapped, partially mapped and a bad line.
+    let lines = format!(
+        "{}
+{}
+
+zz
+{}
+",
+        p2wpkh_fixture().hex,
+        fixture("p2tr-keypath").hex,
+        fixture("p2tr-keypath-annex").hex
+    );
+    let custom_args = |json: bool| {
+        let mut args = vec!["aggregate", "--fee-rate", "1.5"];
+        args.extend(CUSTOM_ML_DSA_44);
+        if json {
+            args.push("--json");
+        }
+        args
+    };
+
+    let custom = run(&custom_args(false), Some(&lines));
+    let builtin = run(
+        &["aggregate", "--scheme", "ml-dsa-44", "--fee-rate", "1.5"],
+        Some(&lines),
+    );
+    let custom_json = run(&custom_args(true), Some(&lines));
+    let builtin_json = run(
+        &[
+            "aggregate",
+            "--scheme",
+            "ml-dsa-44",
+            "--fee-rate",
+            "1.5",
+            "--json",
+        ],
+        Some(&lines),
+    );
+
+    // Human: the built-in output, then the user-supplied line.
+    assert!(custom.status.success(), "{}", stderr(&custom));
+    assert_eq!(
+        stdout(&custom),
+        format!(
+            "{}
+assumptions
+  - {CUSTOM_ML_DSA_44_ASSUMPTION}
+",
+            stdout(&builtin).trim_end()
+        )
+    );
+    // JSON: only the scheme differs.
+    assert!(custom_json.status.success(), "{}", stderr(&custom_json));
+    let mut custom_json: serde_json::Value = serde_json::from_str(&stdout(&custom_json)).unwrap();
+    let builtin_json: serde_json::Value = serde_json::from_str(&stdout(&builtin_json)).unwrap();
+    assert_eq!(custom_json["scheme"], "custom");
+    custom_json["scheme"] = "ml-dsa-44".into();
+    assert_eq!(custom_json, builtin_json);
+}
+
+#[test]
+fn custom_sizes_that_are_incomplete_mixed_with_a_scheme_or_out_of_range_are_rejected() {
+    let fx = p2wpkh_fixture();
+    // (flags, what the error must name).
+    let cases: [(&[&str], &[&str]); 14] = [
+        // Neither: the error offers both ways.
+        (&[], &["--scheme", "--sig-bytes", "--pk-bytes"]),
+        (&["--sig-bytes", "2420"], &["--pk-bytes"]),
+        (&["--pk-bytes", "1312"], &["--sig-bytes"]),
+        (
+            &[
+                "--scheme",
+                "ml-dsa-44",
+                "--sig-bytes",
+                "2420",
+                "--pk-bytes",
+                "1312",
+            ],
+            &["--scheme", "--sig-bytes"],
+        ),
+        (
+            &["--scheme", "ml-dsa-44", "--pk-bytes", "1312"],
+            &["--scheme", "--pk-bytes"],
+        ),
+        (
+            &["--sig-bytes", "0", "--pk-bytes", "1312"],
+            &["--sig-bytes", "\"0\""],
+        ),
+        (
+            &["--sig-bytes", "-1", "--pk-bytes", "1312"],
+            &["--sig-bytes", "\"-1\""],
+        ),
+        (
+            &["--sig-bytes", "1.5", "--pk-bytes", "1312"],
+            &["--sig-bytes", "\"1.5\""],
+        ),
+        (
+            &["--sig-bytes", "abc", "--pk-bytes", "1312"],
+            &["--sig-bytes", "\"abc\""],
+        ),
+        // A whole number, written as digits only.
+        (
+            &["--sig-bytes", "+5", "--pk-bytes", "1312"],
+            &["--sig-bytes", "\"+5\""],
+        ),
+        // 4,000,000 is the most that fits in a block; one more is too big.
+        (
+            &["--sig-bytes", "4000001", "--pk-bytes", "1312"],
+            &["--sig-bytes", "\"4000001\""],
+        ),
+        (
+            &["--sig-bytes", "2420", "--pk-bytes", "0"],
+            &["--pk-bytes", "\"0\""],
+        ),
+        (
+            &["--pk-bytes", "1312", "--sig-bytes"],
+            &["--sig-bytes needs a value"],
+        ),
+        (
+            &["--sig-bytes", "2420", "--pk-bytes"],
+            &["--pk-bytes needs a value"],
+        ),
+    ];
+    for (flags, named) in cases {
+        let mut args = vec!["migrate", &fx.hex];
+        args.extend(flags);
+
+        let output = run(&args, None);
+
+        assert!(!output.status.success(), "{flags:?}");
+        let err = stderr(&output);
+        for name in named {
+            assert!(err.contains(name), "{flags:?}: {err}");
+        }
+    }
+    // The bounds themselves are accepted.
+    let output = run(
+        &[
+            "migrate",
+            "--sig-bytes",
+            "1",
+            "--pk-bytes",
+            "4000000",
+            &fx.hex,
+        ],
+        None,
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    // `aggregate` parses the same flags.
+    let output = run(&["aggregate", "--sig-bytes", "2420"], Some(&fx.hex));
+    assert!(!output.status.success());
+    assert!(
+        stderr(&output).contains("--pk-bytes"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn help_shows_custom_sizes_on_migrate_and_aggregate_and_what_pk_bytes_means() {
+    let text = stdout(&run(&["--help"], None));
+
+    for command in ["pqweight migrate ", "pqweight aggregate "] {
+        let usage: Vec<&str> = text
+            .lines()
+            .filter(|line| line.trim_start().starts_with(command))
+            .collect();
+        assert!(!usage.is_empty(), "{command}: {text}");
+        for line in usage {
+            assert!(line.contains("--sig-bytes <N> --pk-bytes <M>"), "{line}");
+        }
+    }
+    assert!(
+        text.contains("public key bytes as pushed on-chain"),
+        "{text}"
+    );
+}
+
+#[test]
+fn custom_sizes_at_falcon_512_sizes_never_get_the_falcon_padding_line() {
+    let fx = p2wpkh_fixture();
+
+    let output = run(
+        &[
+            "migrate",
+            "--sig-bytes",
+            "666",
+            "--pk-bytes",
+            "897",
+            &fx.hex,
+        ],
+        None,
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let text = stdout(&output);
+    assert!(
+        text.contains("signature size 666 bytes and public key size 897 bytes are user-supplied"),
+        "{text}"
+    );
+    assert!(!text.contains("Falcon-512 signatures are padded"), "{text}");
 }
