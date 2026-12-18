@@ -88,7 +88,7 @@ A specific configuration of a Signature scheme with fixed signature and public k
 _Avoid_: Variant, level
 
 **Signature sizes**:
-The two numbers a Migration template needs from a signer: signature bytes and public key bytes. A Signer (a Parameter set or a SHRINCS Signer) has cited ones; user-supplied ones come from no spec and are stated as such wherever they are used. One fixed signature size per run, so a variable-length scheme is modelled at whatever size is given.
+The two numbers a Migration template needs from a signer: signature bytes and public key bytes, each as it sits on-chain. Signature bytes include any sighash byte the signature's encoding carries, and public key bytes include any flag byte the leaf reads before the key. A Signer (a Parameter set or a SHRINCS Signer) has cited ones; user-supplied ones come from no spec and are stated as such wherever they are used. One fixed signature size per run, so a variable-length scheme is modelled at whatever size is given.
 _Avoid_: Custom parameter set, custom scheme
 
 **Signer**:
