@@ -5,6 +5,7 @@
 
 use crate::MAX_BLOCK_WEIGHT;
 use crate::migration::{ParameterSet, compact_size_len, push_opcode_len};
+use crate::shrincs::Shrincs;
 
 /// A **Transaction shape**: a synthetic transaction described only by its
 /// input and output counts, with every input spent the same way.
@@ -233,9 +234,9 @@ fn signers() -> Vec<Signer> {
         ("SLH-DSA-128f", ParameterSet::SlhDsa128f),
     ];
     let shrincs = [
-        ("SHRINCS stateful k=1", SHRINCS_STATEFUL_K1),
-        ("SHRINCS stateful k=5", SHRINCS_STATEFUL_K5),
-        ("SHRINCS stateless", SHRINCS_STATELESS),
+        ("SHRINCS stateful k=1", Shrincs::StatefulK1),
+        ("SHRINCS stateful k=5", Shrincs::StatefulK5),
+        ("SHRINCS stateless", Shrincs::Stateless),
     ];
     fixed
         .into_iter()
@@ -244,30 +245,16 @@ fn signers() -> Vec<Signer> {
             signature_size: set.signature_size(),
             key_push_size: set.public_key_size(),
         })
-        .chain(shrincs.into_iter().map(|(name, signature_size)| Signer {
-            name,
-            signature_size,
-            key_push_size: SHRINCS_KEY_PUSH,
+        .chain(shrincs.into_iter().map(|(name, signer)| {
+            let sizes = signer.sizes();
+            Signer {
+                name,
+                signature_size: sizes.signature,
+                key_push_size: sizes.public_key,
+            }
         }))
         .collect()
 }
-
-// SHRINCS sizes are table-only (they depend on k, which `ParameterSet` can't
-// hold). Source: the draft BIP `SHRINCS/shrincs-bip` at commit
-// ab78e53e09736576adc53a76a0e6aa0efbc8b6b7 (2026-11-30); the draft moves, so
-// recheck against a newer commit before citing.
-
-/// `SHRINCS.md`: a stateful signature is leaf height 1 + randomizer 16 + leaf
-/// index 1 (k ≤ 8) + FXMSS `2 + 512 + 16k`. The first signature, k = 1.
-const SHRINCS_STATEFUL_K1: u64 = 548;
-/// The same at k = 5: 548 + 16 × 4.
-const SHRINCS_STATEFUL_K5: u64 = 612;
-/// `SHRINCS.md`, `SHRINCS_SL_SIGNATURE_SIZE`.
-const SHRINCS_STATELESS: u64 = 5_777;
-/// The 48-byte public key with its 1-byte algorithm flag prefix,
-/// `flag || pubkey`, as leaf version 0xC2 reads it
-/// (`leaf-version-0xC2.mediawiki`).
-const SHRINCS_KEY_PUSH: u64 = 1 + 48;
 
 fn p2tr_key_path_weight(shape: TransactionShape) -> u64 {
     OVERHEAD_WEIGHT

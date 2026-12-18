@@ -8,7 +8,7 @@ use pqweight::{
     AggregateResult, BaselineSpendType, BlockRow, BreakdownKind, BreakdownRow, ExposedType,
     ExposureRow, FeeRate, Hash256, InputResult, KeyExposure, MAX_BLOCK_WEIGHT,
     MOVE_COST_ASSUMPTIONS, Migration, MoveCost, MoveCostRow, MoveCostTotals, MultisigThreshold,
-    PQDATA_AREA_BYTES, ParameterSet, PricingRegime, RELAY_WEIGHT_LIMIT, RegimeTotals,
+    PQDATA_AREA_BYTES, ParameterSet, PricingRegime, RELAY_WEIGHT_LIMIT, RegimeTotals, Shrincs,
     SignatureSizes, SnapshotHeader, TABLE_FEE_RATE, TableRow, TransactionWeight, UnmappedReason,
     aggregate, aggregate_blocks, fee, read_snapshot, table,
 };
@@ -182,11 +182,13 @@ fn take_api_arg(args: &[String]) -> Result<(Option<String>, Vec<String>), String
     Ok((api, rest))
 }
 
-/// Where a run's Signature sizes come from: a Parameter set's cited ones
-/// (`--scheme`) or the user's (`--sig-bytes` and `--pk-bytes`).
+/// Where a run's Signature sizes come from: a Parameter set's or a SHRINCS
+/// signer's cited ones (`--scheme`), or the user's (`--sig-bytes` and
+/// `--pk-bytes`).
 #[derive(Debug, Clone, Copy)]
 enum Sizes {
     ParameterSet(ParameterSet),
+    Shrincs(Shrincs),
     UserSupplied(SignatureSizes),
 }
 
@@ -195,15 +197,17 @@ impl Sizes {
     fn signature_sizes(self) -> SignatureSizes {
         match self {
             Self::ParameterSet(parameter_set) => parameter_set.sizes(),
+            Self::Shrincs(shrincs) => shrincs.sizes(),
             Self::UserSupplied(sizes) => sizes,
         }
     }
 
     /// The Assumptions lines that come with these sizes: the Parameter set's
-    /// own, or that the user supplied them.
+    /// or SHRINCS signer's own, or that the user supplied them.
     fn assumptions(self) -> Vec<String> {
         match self {
             Self::ParameterSet(parameter_set) => parameter_set.assumptions(),
+            Self::Shrincs(shrincs) => shrincs.assumptions(),
             Self::UserSupplied(sizes) => vec![format!(
                 "signature size {} bytes and public key size {} bytes are user-supplied, not taken from any spec",
                 sizes.signature, sizes.public_key
@@ -212,10 +216,11 @@ impl Sizes {
     }
 
     /// The name human output gives these sizes, such as `ml-dsa-44` or
-    /// `custom (2420 B sig, 1312 B pk)`.
+    /// `custom (2420 B sig, 1312 B pk)`. A named scheme is labelled with its
+    /// `--scheme` value, the same as its JSON name.
     fn label(self) -> String {
         match self {
-            Self::ParameterSet(parameter_set) => scheme_name(parameter_set).to_string(),
+            Self::ParameterSet(_) | Self::Shrincs(_) => self.json_name().to_string(),
             Self::UserSupplied(sizes) => {
                 format!(
                     "custom ({} B sig, {} B pk)",
@@ -230,6 +235,7 @@ impl Sizes {
     fn json_name(self) -> &'static str {
         match self {
             Self::ParameterSet(parameter_set) => scheme_name(parameter_set),
+            Self::Shrincs(shrincs) => shrincs_name(shrincs),
             Self::UserSupplied(_) => "custom",
         }
     }
@@ -279,7 +285,7 @@ fn parse_optional_sizes_and_fee_rate_args(
         }
     }
     let sizes = match (scheme, sig_bytes, pk_bytes) {
-        (Some(scheme), None, None) => Some(Sizes::ParameterSet(parse_scheme(scheme)?)),
+        (Some(scheme), None, None) => Some(parse_scheme(scheme)?),
         (None, Some(signature), Some(public_key)) => Some(Sizes::UserSupplied(SignatureSizes {
             signature: parse_size("--sig-bytes", signature)?,
             public_key: parse_size("--pk-bytes", public_key)?,
@@ -399,7 +405,7 @@ fn run_compare(args: &[String]) -> Result<String, String> {
         );
     }
     let user_supplied = match sizes {
-        Some(Sizes::ParameterSet(_)) => return run_migrate(args),
+        Some(Sizes::ParameterSet(_) | Sizes::Shrincs(_)) => return run_migrate(args),
         Some(Sizes::UserSupplied(_)) => sizes,
         None => None,
     };
@@ -1560,13 +1566,24 @@ const PARAMETER_SETS: [ParameterSet; 6] = [
     ParameterSet::SlhDsa128f,
 ];
 
-fn parse_scheme(scheme: &str) -> Result<ParameterSet, String> {
-    for parameter_set in PARAMETER_SETS {
-        if scheme_name(parameter_set) == scheme {
-            return Ok(parameter_set);
-        }
+/// Every SHRINCS signer `--scheme` accepts, after the Parameter sets. Names
+/// come from `shrincs_name` only.
+const SHRINCS_SIGNERS: [Shrincs; 3] =
+    [Shrincs::StatefulK1, Shrincs::StatefulK5, Shrincs::Stateless];
+
+/// Everything `--scheme` accepts, in the order the error lists them.
+fn schemes() -> impl Iterator<Item = Sizes> {
+    PARAMETER_SETS
+        .into_iter()
+        .map(Sizes::ParameterSet)
+        .chain(SHRINCS_SIGNERS.into_iter().map(Sizes::Shrincs))
+}
+
+fn parse_scheme(scheme: &str) -> Result<Sizes, String> {
+    if let Some(sizes) = schemes().find(|sizes| sizes.json_name() == scheme) {
+        return Ok(sizes);
     }
-    let names: Vec<&str> = PARAMETER_SETS.into_iter().map(scheme_name).collect();
+    let names: Vec<&str> = schemes().map(Sizes::json_name).collect();
     Err(format!(
         "unknown --scheme {scheme:?}; expected one of {}",
         names.join(", ")
@@ -1581,6 +1598,14 @@ fn scheme_name(parameter_set: ParameterSet) -> &'static str {
         ParameterSet::Falcon512 => "falcon-512",
         ParameterSet::SlhDsa128s => "slh-dsa-128s",
         ParameterSet::SlhDsa128f => "slh-dsa-128f",
+    }
+}
+
+fn shrincs_name(shrincs: Shrincs) -> &'static str {
+    match shrincs {
+        Shrincs::StatefulK1 => "shrincs-k1",
+        Shrincs::StatefulK5 => "shrincs-k5",
+        Shrincs::Stateless => "shrincs-stateless",
     }
 }
 

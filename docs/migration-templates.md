@@ -14,8 +14,11 @@ This doc is the spec both implementations are written from: `crates/pqweight/src
 | Falcon-512 | `falcon-512` | 666 (fixed padded size) | 897 |
 | SLH-DSA-128s | `slh-dsa-128s` | 7,856 | 32 |
 | SLH-DSA-128f | `slh-dsa-128f` | 17,088 | 32 |
+| SHRINCS stateful k=1 | `shrincs-k1` | 548 | 49 (`flag \|\| pk`) |
+| SHRINCS stateful k=5 | `shrincs-k5` | 612 | 49 (`flag \|\| pk`) |
+| SHRINCS stateless | `shrincs-stateless` | 5,777 | 49 (`flag \|\| pk`) |
 
-Sources: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2 (the SHA2 and SHAKE parameter sets have the same sizes), Falcon-512 from the round-3 spec Table 3.3 (`sbytelen`, the padded size; PQClean's unpadded `falcon-512` allows up to 752). All cross-checked against PQClean's `api.h`.
+Sources: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2 (the SHA2 and SHAKE parameter sets have the same sizes), Falcon-512 from the round-3 spec Table 3.3 (`sbytelen`, the padded size; PQClean's unpadded `falcon-512` allows up to 752). All cross-checked against PQClean's `api.h`. SHRINCS from the draft BIP `SHRINCS/shrincs-bip` at commit `ab78e53` (2026-11-30): stateful is 532 + 16k bytes for k ≤ 8, stateless is `SHRINCS_SL_SIGNATURE_SIZE`, and the 48-byte key is pushed with its 1-byte flag, as leaf version 0xC2 reads it, in every template. SHRINCS rows are Signers, not Parameter sets: a stateful signature grows with k.
 
 Below, `SIG` is a PQ signature and `PK` a PQ public key: that many bytes, contents irrelevant. A PQ signature is `SIG` bytes whatever the signature it replaces was (64, 65 or a DER length). There is no separate sighash byte.
 

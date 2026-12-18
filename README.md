@@ -1,6 +1,6 @@
 # pqweight
 
-Computes Bitcoin transaction weight from raw transactions, checked against Bitcoin Core, and models how block space and fees would change if signatures moved to post-quantum signatures (ML-DSA-44, ML-DSA-65, ML-DSA-87, Falcon-512, SLH-DSA-128s, SLH-DSA-128f).
+Computes Bitcoin transaction weight from raw transactions, checked against Bitcoin Core, and models how block space and fees would change if signatures moved to post-quantum signatures (ML-DSA-44, ML-DSA-65, ML-DSA-87, Falcon-512, SLH-DSA-128s, SLH-DSA-128f, and SHRINCS from its draft BIP).
 
 Bitcoin has no post-quantum opcode today, so every migrated number comes from a **Migration template**: a stated guess at what the PQ version of a spend would put in its witness. Each result prints the assumptions it rests on. Spends no template covers are reported as **Unmapped** instead of being guessed at. See [CONTEXT.md](CONTEXT.md) for the vocabulary and [docs/adr/](docs/adr/) for the design decisions.
 
@@ -37,7 +37,7 @@ pqweight split-blocks [<path>]
 pqweight table [--markdown | --json]
 ```
 
-`<scheme>` is one of `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `falcon-512`, `slh-dsa-128s`, `slh-dsa-128f`. `<rate>` is in sat/vB and can be a decimal like `1.5`. `--sig-bytes <N> --pk-bytes <M>` stand in for `--scheme` with your own sizes; see [Your own signature sizes](#your-own-signature-sizes).
+`<scheme>` is one of `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `falcon-512`, `slh-dsa-128s`, `slh-dsa-128f`, or a SHRINCS signer from its draft BIP: `shrincs-k1` and `shrincs-k5` (stateful, a key's 1st or 5th signature, 548 and 612 bytes) or `shrincs-stateless` (5,777 bytes), each with a 49-byte `flag || pk` key. The comparison on `pqweight <txid-or-hex>` lists the six parameter sets only. `<rate>` is in sat/vB and can be a decimal like `1.5`. `--sig-bytes <N> --pk-bytes <M>` stand in for `--scheme` with your own sizes; see [Your own signature sizes](#your-own-signature-sizes).
 
 ### Weight of a transaction
 
@@ -146,7 +146,7 @@ pqweight migrate --scheme ml-dsa-44 --json-lines sample.txt | jq -c 'select(.mig
 
 For a scheme pqweight doesn't ship, give its sizes instead of `--scheme`: `--sig-bytes <N>` is the signature, `--pk-bytes <M>` the public key as pushed on-chain, wherever the template puts it (a witness item, a leaf push, a multisig script). If the scheme prefixes the key with a flag byte, count it. Both flags or neither, never with `--scheme`. Each is a whole number of bytes from 1 to 4,000,000, and one size is used for every signature in the run.
 
-`migrate` and `aggregate` print their usual output labelled `custom (N B sig, M B pk)`, with `"scheme":"custom"` in JSON. On `pqweight <txid-or-hex>` the pair adds a last row to the comparison (or to the added weight list). The output states the sizes are user-supplied. For example, SHRINCS stateful with k=1 (548-byte signature, 48-byte key plus its flag byte):
+`migrate` and `aggregate` print their usual output labelled `custom (N B sig, M B pk)`, with `"scheme":"custom"` in JSON. On `pqweight <txid-or-hex>` the pair adds a last row to the comparison (or to the added weight list). The output states the sizes are user-supplied. For example, SHRINCS stateful with k=1 (548-byte signature, 48-byte key plus its flag byte), which `--scheme shrincs-k1` also gives with its sizes cited:
 
 ```sh
 $ pqweight --sig-bytes 548 --pk-bytes 49 --fee-rate 10 02000000000101...

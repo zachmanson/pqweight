@@ -6,6 +6,7 @@ mod fee;
 mod migration;
 mod move_cost;
 mod parser;
+mod shrincs;
 mod snapshot;
 mod table;
 
@@ -23,6 +24,7 @@ pub use move_cost::{
     ExposedType, MOVE_COST_ASSUMPTIONS, MoveCost, MoveCostRow, MoveCostTotals, move_cost,
 };
 pub use parser::ParseError;
+pub use shrincs::Shrincs;
 pub use snapshot::{Coin, CoinScript, Snapshot, SnapshotError, SnapshotHeader, read_snapshot};
 pub use table::{
     PQDATA_AREA_BYTES, PricingRegime, RegimeCost, RegimeWeight, Signer, TABLE_FEE_RATE,

@@ -1413,11 +1413,12 @@ fn split_blocks_stops_at_a_block_that_fails_verification() {
 }
 
 #[test]
-fn every_parameter_set_name_is_accepted_and_echoed_back() {
+fn every_scheme_name_is_accepted_and_echoed_back() {
     let fx = p2wpkh_fixture();
     let stdin = format!("{}\n", fx.hex);
 
-    for scheme in SCHEMES {
+    let shrincs = SHRINCS_SCHEMES.map(|(scheme, _)| scheme);
+    for scheme in SCHEMES.into_iter().chain(shrincs) {
         let output = run(&["aggregate", "--scheme", scheme, "--json"], Some(&stdin));
         assert!(output.status.success(), "{scheme}: {}", stderr(&output));
         let json: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("valid JSON");
@@ -2342,4 +2343,125 @@ fn help_shows_custom_sizes_on_the_front_door_and_that_they_add_a_row() {
         "{front_door}"
     );
     assert!(text.contains("adds a row"), "{text}");
+}
+
+/// Each SHRINCS `--scheme` name and the sizes it stands for: the draft BIP's
+/// stateful k=1, k=5 and stateless signatures, key pushed as `flag || pk`.
+const SHRINCS_SCHEMES: [(&str, &str); 3] = [
+    ("shrincs-k1", "548"),
+    ("shrincs-k5", "612"),
+    ("shrincs-stateless", "5777"),
+];
+
+#[test]
+fn migrate_with_a_shrincs_scheme_gives_the_weights_of_its_sizes() {
+    let fx = fixture("bare-multisig");
+    let p2wpkh = p2wpkh_fixture();
+
+    for (scheme, signature) in SHRINCS_SCHEMES {
+        for hex in [&p2wpkh.hex, &fx.hex] {
+            let named = run(
+                &[
+                    "migrate",
+                    "--scheme",
+                    scheme,
+                    "--fee-rate",
+                    "10",
+                    "--json",
+                    hex,
+                ],
+                None,
+            );
+            let custom = run(
+                &[
+                    "migrate",
+                    "--sig-bytes",
+                    signature,
+                    "--pk-bytes",
+                    "49",
+                    "--fee-rate",
+                    "10",
+                    "--json",
+                    hex,
+                ],
+                None,
+            );
+            assert!(named.status.success(), "{}", stderr(&named));
+            let named: serde_json::Value = serde_json::from_str(&stdout(&named)).unwrap();
+            let custom: serde_json::Value = serde_json::from_str(&stdout(&custom)).unwrap();
+            assert_eq!(named["scheme"], scheme);
+            for field in [
+                "signature_sizes",
+                "inputs",
+                "baseline",
+                "migrated",
+                "regimes",
+                "fee",
+            ] {
+                assert_eq!(named[field], custom[field], "{scheme} {field}");
+            }
+        }
+
+        let text = stdout(&run(&["migrate", "--scheme", scheme, &p2wpkh.hex], None));
+        assert!(text.starts_with(&format!("{scheme}: ")), "{text}");
+        // The front door with --scheme is migrate.
+        let front_door = stdout(&run(&["--scheme", scheme, &p2wpkh.hex], None));
+        assert_eq!(front_door, text);
+    }
+}
+
+const SHRINCS_SOURCE_ASSUMPTION: &str = "SHRINCS sizes are from the draft BIP SHRINCS/shrincs-bip at commit ab78e53 (2026-11-30); the draft may change";
+const SHRINCS_KEY_ASSUMPTION: &str = "SHRINCS public keys are pushed as flag || pubkey (49 bytes), as leaf version 0xC2 reads them, in every template";
+const SHRINCS_STATEFUL_ASSUMPTION: &str = "every key makes its k-th signature (k = {k}), and a stateful SHRINCS signature grows 16 bytes per earlier signature";
+
+#[test]
+fn migrate_with_a_shrincs_scheme_states_where_its_sizes_come_from() {
+    let fx = p2wpkh_fixture();
+
+    for (scheme, k) in [
+        ("shrincs-k1", Some(1)),
+        ("shrincs-k5", Some(5)),
+        ("shrincs-stateless", None),
+    ] {
+        let text = stdout(&run(&["migrate", "--scheme", scheme, &fx.hex], None));
+        let json = stdout(&run(
+            &["migrate", "--scheme", scheme, "--json", &fx.hex],
+            None,
+        ));
+        let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let listed: Vec<&str> = json["assumptions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|line| line.as_str().unwrap())
+            .collect();
+
+        let stateful = k.map(|k| SHRINCS_STATEFUL_ASSUMPTION.replace("{k}", &k.to_string()));
+        let mut expected = vec![SHRINCS_SOURCE_ASSUMPTION, SHRINCS_KEY_ASSUMPTION];
+        expected.extend(stateful.as_deref());
+        for line in &expected {
+            assert_eq!(text.matches(line).count(), 1, "{scheme}: {text}");
+            assert!(listed.contains(line), "{scheme}: {listed:?}");
+        }
+        if k.is_none() {
+            assert!(!text.contains("k-th signature"), "{text}");
+        }
+        assert!(!text.contains("Falcon-512 signatures are padded"), "{text}");
+        assert!(!text.contains("user-supplied"), "{text}");
+    }
+}
+
+#[test]
+fn an_unknown_scheme_lists_the_shrincs_names_but_the_comparison_leaves_them_out() {
+    let fx = p2wpkh_fixture();
+
+    let unknown = stderr(&run(&["migrate", "--scheme", "shrincs", &fx.hex], None));
+    let comparison = stdout(&run(&[&fx.hex], None));
+
+    assert!(
+        unknown.ends_with("slh-dsa-128f, shrincs-k1, shrincs-k5, shrincs-stateless\n"),
+        "{unknown}"
+    );
+    assert!(!comparison.contains("shrincs"), "{comparison}");
+    assert!(!comparison.contains("SHRINCS"), "{comparison}");
 }

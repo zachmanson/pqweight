@@ -55,14 +55,18 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Parameter set -> (PQ signature bytes, PQ public key bytes). docs/migration-templates.md, "Sizes".
-PARAMETER_SETS = {
+# `--scheme` -> (PQ signature bytes, PQ public key bytes as pushed). docs/migration-templates.md,
+# "Sizes": the six Parameter sets, then the SHRINCS signers (key pushed as flag || pk).
+SIGNER_SIZES = {
     "ml-dsa-44": (2420, 1312),
     "ml-dsa-65": (3309, 1952),
     "ml-dsa-87": (4627, 2592),
     "falcon-512": (666, 897),
     "slh-dsa-128s": (7856, 32),
     "slh-dsa-128f": (17088, 32),
+    "shrincs-k1": (548, 49),
+    "shrincs-k5": (612, 49),
+    "shrincs-stateless": (5777, 49),
 }
 
 OP_0, OP_PUSHDATA1, OP_PUSHDATA2, OP_PUSHDATA4 = 0x00, 0x4C, 0x4D, 0x4E
@@ -367,7 +371,7 @@ def regime_weights(migrated: dict, sig: bytes) -> dict:
 
 def check_transaction(label: str, raw: bytes, result: dict, scheme: str, counts: dict, mismatches: list) -> dict | None:
     """Compares one transaction; returns its regime weights when it is fully mapped."""
-    sig_size, pk_size = PARAMETER_SETS[scheme]
+    sig_size, pk_size = SIGNER_SIZES[scheme]
     # A filler no kept witness item can equal, so regime_weights can find the signatures.
     sig, pk = b"\xa5" * sig_size, bytes(pk_size)
     tx = parse_transaction(raw)
@@ -558,14 +562,13 @@ SCHEME_NAMES = {
     "falcon-512": "Falcon-512",
     "slh-dsa-128s": "SLH-DSA-128s",
     "slh-dsa-128f": "SLH-DSA-128f",
+    "shrincs-k1": "SHRINCS stateful k=1",
+    "shrincs-k5": "SHRINCS stateful k=5",
+    "shrincs-stateless": "SHRINCS stateless",
 }
 # Signer -> (SIG, KEY). The six parameter sets push their plain key; SHRINCS pushes
 # `flag || pk`, 1 + 48 (shrincs-bip at ab78e53).
-SIGNERS = {SCHEME_NAMES[scheme]: sizes for scheme, sizes in PARAMETER_SETS.items()} | {
-    "SHRINCS stateful k=1": (548, 49),
-    "SHRINCS stateful k=5": (612, 49),
-    "SHRINCS stateless": (5777, 49),
-}
+SIGNERS = {SCHEME_NAMES[scheme]: sizes for scheme, sizes in SIGNER_SIZES.items()}
 BLOCK_WEIGHT = 4_000_000
 PQDATA_AREA = 10_000_000
 FEE_RATE = 10
@@ -686,7 +689,7 @@ def main(argv: list[str]) -> int:
 
     counts: dict = {}
     mismatches: list[str] = []
-    for scheme in PARAMETER_SETS:
+    for scheme in SIGNER_SIZES:
         hex_lines = [hex_ for _, hex_ in entries]
         results = run_pqweight(binary, scheme, hex_lines)
         per_tx = []
@@ -703,9 +706,9 @@ def main(argv: list[str]) -> int:
     width = max(len(s) for s in spend_types)
     print(f"transactions: {len(entries)}")
     print(f"inputs compared (unmapped inputs are skipped):")
-    print(f"  {'':<{width}}  " + "  ".join(f"{s:>12}" for s in PARAMETER_SETS))
+    print(f"  {'':<{width}}  " + "  ".join(f"{s:>12}" for s in SIGNER_SIZES))
     for spend_type in spend_types:
-        row = "  ".join(f"{counts.get((spend_type, s), 0):>12}" for s in PARAMETER_SETS)
+        row = "  ".join(f"{counts.get((spend_type, s), 0):>12}" for s in SIGNER_SIZES)
         print(f"  {spend_type:<{width}}  {row}")
 
     if fixtures:
@@ -715,7 +718,7 @@ def main(argv: list[str]) -> int:
         for kind in sorted(MOVE_KINDS - kinds_seen):
             mismatches.append(f"move cost {kind}: no coin in the snapshot Fixtures")
         for spend_type in sorted(TEMPLATES.keys() - ALLOWED_UNCOMPARED):
-            for scheme in PARAMETER_SETS:
+            for scheme in SIGNER_SIZES:
                 if counts.get((spend_type, scheme), 0) == 0:
                     mismatches.append(f"{spend_type} {scheme}: compared zero times across the Fixtures")
 
