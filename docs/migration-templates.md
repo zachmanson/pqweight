@@ -20,7 +20,7 @@ This doc is the spec both implementations are written from: `crates/pqweight/src
 
 Sources: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2 (the SHA2 and SHAKE parameter sets have the same sizes), Falcon-512 from the round-3 spec Table 3.3 (`sbytelen`, the padded size; PQClean's unpadded `falcon-512` allows up to 752). All cross-checked against PQClean's `api.h`. SHRINCS from the draft BIP `SHRINCS/shrincs-bip` at commit `aba7b30` (2026-12-13): stateful is 532 + 16k bytes for k ≤ 8, stateless is `SHRINCS_SL_SIGNATURE_SIZE`, and the key is 48. The generic leaf version 0xC2 draft, `pqc-workgroup/CHECKSIGMUX` at commit `ae38afd` (2026-12-14), adds 1 byte to each: a flag before the key and a `hash_type` at the end of every non-empty signature. SHRINCS rows carry both in every template. They come from the leaf format, not from SHRINCS, and no document assigns SHRINCS a flag value yet. SHRINCS rows are Signers, not Parameter sets: a stateful signature grows with k.
 
-Below, `SIG` is a PQ signature and `PK` a PQ public key: that many bytes, contents irrelevant. A PQ signature is `SIG` bytes whatever the signature it replaces was (64, 65 or a DER length). There is no separate sighash byte, except for SHRINCS, whose `SIG` includes the `hash_type` byte above, one per signature.
+Below, `SIG` is a PQ signature and `PK` a PQ public key: that many bytes, contents irrelevant. A PQ signature is `SIG` bytes whatever the signature it replaces was (64, 65 or a DER length). No template adds a sighash byte on top of `SIG`; for SHRINCS, `SIG` already includes its one `hash_type` byte.
 
 ## Encoding rules
 

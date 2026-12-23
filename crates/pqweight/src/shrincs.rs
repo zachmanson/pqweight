@@ -35,9 +35,9 @@ const fn stateful_size(k: u64) -> u64 {
 }
 /// `SHRINCS.md`, `SHRINCS_SL_SIGNATURE_SIZE`.
 const STATELESS: u64 = 5_777;
-/// The sighash byte leaf version 0xC2 requires at the end of every non-empty
+/// Size of the sighash byte leaf version 0xC2 requires at the end of every non-empty
 /// signature, `signature_data || hash_type`.
-const HASH_TYPE: u64 = 1;
+const HASH_TYPE_SIZE: u64 = 1;
 /// The 48-byte public key with the 1-byte algorithm flag leaf version 0xC2
 /// reads before it, `flag || pubkey_data`.
 const KEY_PUSH: u64 = 1 + 48;
@@ -59,7 +59,7 @@ impl Shrincs {
     pub fn sizes(self) -> SignatureSizes {
         let signature = self.k().map_or(STATELESS, stateful_size);
         SignatureSizes {
-            signature: signature + HASH_TYPE,
+            signature: signature + HASH_TYPE_SIZE,
             public_key: KEY_PUSH,
         }
     }

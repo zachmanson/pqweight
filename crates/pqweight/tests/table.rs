@@ -151,8 +151,11 @@ fn shrincs_rows_push_flag_and_key_and_add_hash_type_to_the_draft_bip_sizes() {
             max_txs_per_block: 3_364,
         }
     );
+}
 
-    // The hash_type byte is priced with the signature. 1:6: 1,189 - 549 +
+#[test]
+fn shrincs_hash_type_byte_is_priced_with_the_signature() {
+    // Stateful k=1, 1-in/2-out, 1,189 WU today (above). 1:6: 1,189 - 549 +
     // 4 × 549 / 6 (366) = 1,006. Pqdata area: 1,189 - (3 + 549) = 637, with
     // the 552 bytes in the area.
     let one_to_six = row(1, 2, "SHRINCS stateful k=1").cost(PricingRegime::OneToSix);

@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: done
 
 # SHRINCS rows follow the current 0xC2 draft: add the `hash_type` byte
 
@@ -36,10 +36,12 @@ Background and line-by-line evidence: `.scratch/shrincs-scheme/research-bip-chan
 
 ## Acceptance
 
-- [ ] `Shrincs::sizes()` gives (549, 49), (613, 49), (5,778, 49), with `hash_type` a separate named constant.
-- [ ] Table, CLI fixture and `--scheme shrincs-*` outputs use the new sizes; the numbers above hold; non-SHRINCS rows unchanged.
-- [ ] Every citation points at `aba7b30` and `ae38afd`; nothing calls 0xC2 the SHRINCS leaf version; the SLH-DSA-128s omission is fixed.
-- [ ] Second calculation: 0 mismatches on Fixtures, a Coverage sample and `--table`.
-- [ ] `cargo test`, `cargo clippy`, `cargo fmt --check` clean. Grep the diff for forum mentions before committing.
+- [x] `Shrincs::sizes()` gives (549, 49), (613, 49), (5,778, 49), with `hash_type` a separate named constant.
+- [x] Table, CLI fixture and `--scheme shrincs-*` outputs use the new sizes; the numbers above hold; non-SHRINCS rows unchanged.
+- [x] Every citation points at `aba7b30` and `ae38afd`; nothing calls 0xC2 the SHRINCS leaf version; the SLH-DSA-128s omission is fixed.
+- [x] Second calculation: 0 mismatches on Fixtures, a Coverage sample and `--table`.
+- [x] `cargo test`, `cargo clippy`, `cargo fmt --check` clean. Grep the diff for forum mentions before committing.
 
 ## Comments
+
+2026-12-23: Done. Every expected number above holds. The Coverage sample run was block 950000 (639 transactions, all nine signers, 0 mismatches). Footnote 2 now says neither SLH-DSA signature fits the 0xC2 leaf; the wider "fits no PQ leaf spec that exists" was dropped, since it wasn't checked for 128s. `crates/pqweight-cli/tests/fetch.rs` keeps `--sig-bytes 548`: there it is only an arbitrary custom size. Both drafts still move, so recheck them before citing the numbers again.
