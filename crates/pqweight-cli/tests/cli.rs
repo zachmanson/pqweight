@@ -1508,7 +1508,10 @@ fn table_command_prints_aligned_columns_with_every_row_and_the_footnotes() {
         "520",
         "6,000",
         "100 kB",
-        "ab78e53",
+        "aba7b30",
+        "ae38afd",
+        "hash_type",
+        "Both SLH-DSA signatures",
         "UXMSS",
         "Falcon public keys",
     ] {
@@ -2233,11 +2236,11 @@ fn custom_sizes_at_falcon_512_sizes_never_get_the_falcon_padding_line() {
     assert!(!text.contains("Falcon-512 signatures are padded"), "{text}");
 }
 
-/// SHRINCS stateful at k=1 (548-byte signature, 48-byte key plus its flag
-/// byte), the README's example of user-supplied sizes.
-const SHRINCS_K1: [&str; 4] = ["--sig-bytes", "548", "--pk-bytes", "49"];
-const SHRINCS_K1_LABEL: &str = "custom (548 B sig, 49 B pk)";
-const SHRINCS_K1_ASSUMPTION: &str = "signature size 548 bytes and public key size 49 bytes are user-supplied, not taken from any spec";
+/// SHRINCS stateful at k=1 (548-byte signature plus its sighash byte, 48-byte
+/// key plus its flag byte), the README's example of user-supplied sizes.
+const SHRINCS_K1: [&str; 4] = ["--sig-bytes", "549", "--pk-bytes", "49"];
+const SHRINCS_K1_LABEL: &str = "custom (549 B sig, 49 B pk)";
+const SHRINCS_K1_ASSUMPTION: &str = "signature size 549 bytes and public key size 49 bytes are user-supplied, not taken from any spec";
 
 #[test]
 fn bare_hex_with_custom_sizes_adds_a_seventh_row_with_the_numbers_migrate_reports() {
@@ -2346,11 +2349,12 @@ fn help_shows_custom_sizes_on_the_front_door_and_that_they_add_a_row() {
 }
 
 /// Each SHRINCS `--scheme` name and the sizes it stands for: the draft BIP's
-/// stateful k=1, k=5 and stateless signatures, key pushed as `flag || pk`.
+/// stateful k=1, k=5 and stateless signatures (548, 612 and 5,777) with their
+/// `hash_type` byte, key pushed as `flag || pk`.
 const SHRINCS_SCHEMES: [(&str, &str); 3] = [
-    ("shrincs-k1", "548"),
-    ("shrincs-k5", "612"),
-    ("shrincs-stateless", "5777"),
+    ("shrincs-k1", "549"),
+    ("shrincs-k5", "613"),
+    ("shrincs-stateless", "5778"),
 ];
 
 #[test]
@@ -2410,8 +2414,8 @@ fn migrate_with_a_shrincs_scheme_gives_the_weights_of_its_sizes() {
     }
 }
 
-const SHRINCS_SOURCE_ASSUMPTION: &str = "SHRINCS sizes are from the draft BIP SHRINCS/shrincs-bip at commit ab78e53 (2026-11-30); the draft may change";
-const SHRINCS_KEY_ASSUMPTION: &str = "SHRINCS public keys are pushed as flag || pubkey (49 bytes), as leaf version 0xC2 reads them, in every template";
+const SHRINCS_SOURCE_ASSUMPTION: &str = "SHRINCS sizes are from the draft BIP SHRINCS/shrincs-bip at commit aba7b30 (2026-12-13); the draft may change";
+const SHRINCS_LEAF_ASSUMPTION: &str = "every SHRINCS public key is pushed as flag || pubkey (49 bytes) and every SHRINCS signature carries 1 hash_type byte at its end, in every template; both bytes come from the leaf version 0xC2 draft pqc-workgroup/CHECKSIGMUX at commit ae38afd (2026-12-14), not from SHRINCS, and no document assigns SHRINCS a flag value yet";
 const SHRINCS_STATEFUL_ASSUMPTION: &str = "every key makes its k-th signature (k = {k}), and a stateful SHRINCS signature grows 16 bytes per earlier signature";
 
 #[test]
@@ -2437,7 +2441,7 @@ fn migrate_with_a_shrincs_scheme_states_where_its_sizes_come_from() {
             .collect();
 
         let stateful = k.map(|k| SHRINCS_STATEFUL_ASSUMPTION.replace("{k}", &k.to_string()));
-        let mut expected = vec![SHRINCS_SOURCE_ASSUMPTION, SHRINCS_KEY_ASSUMPTION];
+        let mut expected = vec![SHRINCS_SOURCE_ASSUMPTION, SHRINCS_LEAF_ASSUMPTION];
         expected.extend(stateful.as_deref());
         for line in &expected {
             assert_eq!(text.matches(line).count(), 1, "{scheme}: {text}");

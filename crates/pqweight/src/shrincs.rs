@@ -2,20 +2,29 @@
 //! (stateful) or stateless. A stateful signature grows with k, so a SHRINCS
 //! Signer is never a [`ParameterSet`](crate::ParameterSet).
 //!
-//! Source: the draft BIP `SHRINCS/shrincs-bip` at commit
-//! ab78e53e09736576adc53a76a0e6aa0efbc8b6b7 (2026-11-30); the draft moves, so
-//! recheck against a newer commit before citing.
+//! Sources, both drafts that move, so recheck against a newer commit before
+//! citing:
+//!
+//! - Key and signature sizes: `SHRINCS.md` in `SHRINCS/shrincs-bip` at commit
+//!   aba7b302fbd97059a52f06c3feb2acde9d3f56e0 (2026-12-13).
+//! - The flag byte before the key and the `hash_type` byte after the
+//!   signature: `leaf-version-0xc2.mediawiki` in `pqc-workgroup/CHECKSIGMUX`
+//!   at commit ae38afd094107eb123dd9c947f541d47a7c3be413029e9520d0975c62ff2df18
+//!   (2026-12-14). They belong to that leaf format, not to SHRINCS, and no
+//!   document assigns SHRINCS a flag value yet.
 
 use crate::migration::SignatureSizes;
 
 /// A SHRINCS signer with cited sizes: the ones the weight table has a row for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shrincs {
-    /// Stateful, the key's first signature (k = 1): 548 bytes.
+    /// Stateful, the key's first signature (k = 1): 548 bytes, 549 with
+    /// `hash_type`.
     StatefulK1,
-    /// Stateful, the key's fifth signature (k = 5): 612 bytes.
+    /// Stateful, the key's fifth signature (k = 5): 612 bytes, 613 with
+    /// `hash_type`.
     StatefulK5,
-    /// Stateless: 5,777 bytes.
+    /// Stateless: 5,777 bytes, 5,778 with `hash_type`.
     Stateless,
 }
 
@@ -26,9 +35,11 @@ const fn stateful_size(k: u64) -> u64 {
 }
 /// `SHRINCS.md`, `SHRINCS_SL_SIGNATURE_SIZE`.
 const STATELESS: u64 = 5_777;
-/// The 48-byte public key with its 1-byte algorithm flag prefix,
-/// `flag || pubkey`, as leaf version 0xC2 reads it
-/// (`leaf-version-0xC2.mediawiki`).
+/// The sighash byte leaf version 0xC2 requires at the end of every non-empty
+/// signature, `signature_data || hash_type`.
+const HASH_TYPE: u64 = 1;
+/// The 48-byte public key with the 1-byte algorithm flag leaf version 0xC2
+/// reads before it, `flag || pubkey_data`.
 const KEY_PUSH: u64 = 1 + 48;
 
 impl Shrincs {
@@ -42,26 +53,26 @@ impl Shrincs {
         }
     }
 
-    /// This signer's cited **Signature sizes**, the public key as pushed
-    /// (`flag || pubkey`).
+    /// This signer's cited **Signature sizes**, both as they sit on-chain: the
+    /// signature with its `hash_type` byte, the public key with its flag byte.
     #[must_use]
     pub fn sizes(self) -> SignatureSizes {
         let signature = self.k().map_or(STATELESS, stateful_size);
         SignatureSizes {
-            signature,
+            signature: signature + HASH_TYPE,
             public_key: KEY_PUSH,
         }
     }
 
     /// The stated assumptions that come with this signer's sizes, to pass to
     /// [`migrate`](crate::migrate) alongside [`Shrincs::sizes`]: where the
-    /// sizes come from, how the key is pushed, and for a stateful signer
-    /// which signature it is.
+    /// sizes come from, the bytes the leaf format adds, and for a stateful
+    /// signer which signature it is.
     #[must_use]
     pub fn assumptions(self) -> Vec<String> {
         let mut assumptions = vec![
-            "SHRINCS sizes are from the draft BIP SHRINCS/shrincs-bip at commit ab78e53 (2026-11-30); the draft may change".to_string(),
-            "SHRINCS public keys are pushed as flag || pubkey (49 bytes), as leaf version 0xC2 reads them, in every template".to_string(),
+            "SHRINCS sizes are from the draft BIP SHRINCS/shrincs-bip at commit aba7b30 (2026-12-13); the draft may change".to_string(),
+            "every SHRINCS public key is pushed as flag || pubkey (49 bytes) and every SHRINCS signature carries 1 hash_type byte at its end, in every template; both bytes come from the leaf version 0xC2 draft pqc-workgroup/CHECKSIGMUX at commit ae38afd (2026-12-14), not from SHRINCS, and no document assigns SHRINCS a flag value yet".to_string(),
         ];
         if let Some(k) = self.k() {
             assumptions.push(format!(
@@ -77,10 +88,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn sizes_are_the_draft_bips_548_612_and_5777_with_a_49_byte_key_push() {
+    fn sizes_are_the_draft_bips_548_612_and_5777_plus_hash_type_with_a_49_byte_key_push() {
         let sizes = [Shrincs::StatefulK1, Shrincs::StatefulK5, Shrincs::Stateless]
             .map(|signer| (signer.sizes().signature, signer.sizes().public_key));
 
-        assert_eq!(sizes, [(548, 49), (612, 49), (5_777, 49)]);
+        assert_eq!(sizes, [(549, 49), (613, 49), (5_778, 49)]);
     }
 }

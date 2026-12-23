@@ -37,7 +37,7 @@ pqweight split-blocks [<path>]
 pqweight table [--markdown | --json]
 ```
 
-`<scheme>` is one of `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `falcon-512`, `slh-dsa-128s`, `slh-dsa-128f`, or a SHRINCS signer from its draft BIP: `shrincs-k1` and `shrincs-k5` (stateful, a key's 1st or 5th signature, 548 and 612 bytes) or `shrincs-stateless` (5,777 bytes), each with a 49-byte `flag || pk` key. The comparison on `pqweight <txid-or-hex>` lists the six parameter sets only. `<rate>` is in sat/vB and can be a decimal like `1.5`. `--sig-bytes <N> --pk-bytes <M>` stand in for `--scheme` with your own sizes; see [Your own signature sizes](#your-own-signature-sizes).
+`<scheme>` is one of `ml-dsa-44`, `ml-dsa-65`, `ml-dsa-87`, `falcon-512`, `slh-dsa-128s`, `slh-dsa-128f`, or a SHRINCS signer from its draft BIP: `shrincs-k1` and `shrincs-k5` (stateful, a key's 1st or 5th signature, 549 and 613 bytes) or `shrincs-stateless` (5,778 bytes), each with a 49-byte `flag || pk` key. The SHRINCS signature sizes include the 1-byte `hash_type` that the draft leaf version 0xC2 requires. The comparison on `pqweight <txid-or-hex>` lists the six parameter sets only. `<rate>` is in sat/vB and can be a decimal like `1.5`. `--sig-bytes <N> --pk-bytes <M>` stand in for `--scheme` with your own sizes; see [Your own signature sizes](#your-own-signature-sizes).
 
 ### Weight of a transaction
 
@@ -144,21 +144,21 @@ pqweight migrate --scheme ml-dsa-44 --json-lines sample.txt | jq -c 'select(.mig
 
 ### Your own signature sizes
 
-For a scheme pqweight doesn't ship, give its sizes instead of `--scheme`: `--sig-bytes <N>` is the signature, `--pk-bytes <M>` the public key as pushed on-chain, wherever the template puts it (a witness item, a leaf push, a multisig script). If the scheme prefixes the key with a flag byte, count it. Both flags or neither, never with `--scheme`. Each is a whole number of bytes from 1 to 4,000,000, and one size is used for every signature in the run.
+For a scheme pqweight doesn't ship, give its sizes instead of `--scheme`: `--sig-bytes <N>` is the signature, `--pk-bytes <M>` the public key as pushed on-chain, wherever the template puts it (a witness item, a leaf push, a multisig script). If the scheme prefixes the key with a flag byte, count it, and if its signature encoding has a sighash byte, count that too. Both flags or neither, never with `--scheme`. Each is a whole number of bytes from 1 to 4,000,000, and one size is used for every signature in the run.
 
-`migrate` and `aggregate` print their usual output labelled `custom (N B sig, M B pk)`, with `"scheme":"custom"` in JSON. On `pqweight <txid-or-hex>` the pair adds a last row to the comparison (or to the added weight list). The output states the sizes are user-supplied. For example, SHRINCS stateful with k=1 (548-byte signature, 48-byte key plus its flag byte), which `--scheme shrincs-k1` also gives with its sizes cited:
+`migrate` and `aggregate` print their usual output labelled `custom (N B sig, M B pk)`, with `"scheme":"custom"` in JSON. On `pqweight <txid-or-hex>` the pair adds a last row to the comparison (or to the added weight list). The output states the sizes are user-supplied. For example, SHRINCS stateful with k=1 (548-byte signature plus its sighash byte, 48-byte key plus its flag byte), which `--scheme shrincs-k1` also gives with its sizes cited:
 
 ```sh
-$ pqweight --sig-bytes 548 --pk-bytes 49 --fee-rate 10 02000000000101...
+$ pqweight --sig-bytes 549 --pk-bytes 49 --fee-rate 10 02000000000101...
 post-quantum weight by parameter set, under today's rules
 
                              weight (WU)  vsize (vB)  x today  fee (sat, 10 sat/vB)
 today                                436         109     1.0x                 1,090
 ...
-custom (548 B sig, 49 B pk)          932         233     2.1x                 2,330
+custom (549 B sig, 49 B pk)          933         234     2.1x                 2,340
 
 assumptions
-  - signature size 548 bytes and public key size 49 bytes are user-supplied, not taken from any spec
+  - signature size 549 bytes and public key size 49 bytes are user-supplied, not taken from any spec
 
 hypothetical pricing (1:6 discount, pqdata area): pqweight table
 ```

@@ -103,22 +103,24 @@ fn pqdata_moves_signatures_out_of_the_weight_limit_and_caps_blocks_by_pqdata_byt
 
 #[test]
 fn pqdata_bytes_keep_each_signature_items_length_prefix() {
-    // SHRINCS stateless, 1-in/2-out: the 5,777-byte signature leaves the
-    // witness with its 3-byte length prefix, and neither disappears, so the
-    // pqdata area holds 5,780 bytes. 10,000,000 / 5,780 = 1,730 per block;
-    // counting the signature alone (5,777) would give 1,731.
+    // SHRINCS stateless, 1-in/2-out: the 5,778-byte signature (hash_type
+    // included) leaves the witness with its 3-byte length prefix, and neither
+    // disappears, so the pqdata area holds 5,781 bytes. 10,000,000 / 5,781 =
+    // 1,729 per block; counting the signature alone (5,778) would give 1,730.
     let pqdata = row(1, 2, "SHRINCS stateless").cost(PricingRegime::PqdataArea);
 
-    assert_eq!(pqdata.pqdata_bytes, 5_780);
-    assert_eq!(pqdata.max_txs_per_block, 1_730);
+    assert_eq!(pqdata.pqdata_bytes, 5_781);
+    assert_eq!(pqdata.max_txs_per_block, 1_729);
 }
 
 #[test]
-fn shrincs_rows_push_flag_and_key_and_use_the_draft_bip_sizes() {
-    // SHRINCS/shrincs-bip at ab78e53 (2026-11-30), SHRINCS.md: public key 48
-    // bytes, pushed with its 1-byte algorithm flag (leaf-version-0xC2), so 49.
-    // Stateful signature 1 + 16 + 1 + (2 + 512 + 16k) for the k-th signature
-    // of an unbalanced tree, k ≤ 8: 548 at k = 1, 612 at k = 5. Stateless 5,777.
+fn shrincs_rows_push_flag_and_key_and_add_hash_type_to_the_draft_bip_sizes() {
+    // SHRINCS/shrincs-bip at aba7b30 (2026-12-13), SHRINCS.md: public key 48
+    // bytes. Stateful signature 1 + 16 + 1 + (2 + 512 + 16k) for the k-th
+    // signature of an unbalanced tree, k ≤ 8: 548 at k = 1, 612 at k = 5.
+    // Stateless 5,777. The leaf version 0xC2 draft (pqc-workgroup/CHECKSIGMUX
+    // at ae38afd, 2026-12-14) adds 1 byte to each: a flag before the key, so
+    // 49, and a hash_type after the signature, so 549, 613 and 5,778.
     let sizes: Vec<(u64, u64)> = [
         "SHRINCS stateful k=1",
         "SHRINCS stateful k=5",
@@ -130,23 +132,32 @@ fn shrincs_rows_push_flag_and_key_and_use_the_draft_bip_sizes() {
         (signer.signature_size, signer.key_push_size)
     })
     .collect();
-    assert_eq!(sizes, [(548, 49), (612, 49), (5_777, 49)]);
+    assert_eq!(sizes, [(549, 49), (613, 49), (5_778, 49)]);
 
     // Stateful k=1, 1-in/2-out, today. Non-witness: 4 + 1 + 41 + 1 + 2 × 43
     // + 4 = 137 bytes, 548 WU; marker and flag 2. Witness: item count 1, sig
-    // 3 + 548, leaf 1 + (1 + 49 + 1), control block 1 + 33 = 638.
-    // Weight 548 + 2 + 638 = 1,188; vsize 297; fee 2,970;
-    // 4,000,000 / 1,188 = 3,367 per block.
+    // 3 + 549, leaf 1 + (1 + 49 + 1), control block 1 + 33 = 639.
+    // Weight 548 + 2 + 639 = 1,189; vsize 298 (297.25 rounded up); fee 2,980;
+    // 4,000,000 / 1,189 = 3,364 per block.
     let today = row(1, 2, "SHRINCS stateful k=1").cost(PricingRegime::Today);
 
     assert_eq!(
         today,
         RegimeCost {
-            weight: 1_188,
-            vsize: 297,
-            fee: Some(2_970),
+            weight: 1_189,
+            vsize: 298,
+            fee: Some(2_980),
             pqdata_bytes: 0,
-            max_txs_per_block: 3_367,
+            max_txs_per_block: 3_364,
         }
     );
+
+    // The hash_type byte is priced with the signature. 1:6: 1,189 - 549 +
+    // 4 × 549 / 6 (366) = 1,006. Pqdata area: 1,189 - (3 + 549) = 637, with
+    // the 552 bytes in the area.
+    let one_to_six = row(1, 2, "SHRINCS stateful k=1").cost(PricingRegime::OneToSix);
+    let pqdata = row(1, 2, "SHRINCS stateful k=1").cost(PricingRegime::PqdataArea);
+
+    assert_eq!(one_to_six.weight, 1_006);
+    assert_eq!((pqdata.weight, pqdata.pqdata_bytes), (637, 552));
 }

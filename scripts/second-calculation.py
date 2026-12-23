@@ -56,7 +56,8 @@ import sys
 from pathlib import Path
 
 # `--scheme` -> (PQ signature bytes, PQ public key bytes as pushed). docs/migration-templates.md,
-# "Sizes": the six Parameter sets, then the SHRINCS signers (key pushed as flag || pk).
+# "Sizes": the six Parameter sets, then the SHRINCS signers (signature || hash_type, key pushed
+# as flag || pk).
 SIGNER_SIZES = {
     "ml-dsa-44": (2420, 1312),
     "ml-dsa-65": (3309, 1952),
@@ -64,9 +65,9 @@ SIGNER_SIZES = {
     "falcon-512": (666, 897),
     "slh-dsa-128s": (7856, 32),
     "slh-dsa-128f": (17088, 32),
-    "shrincs-k1": (548, 49),
-    "shrincs-k5": (612, 49),
-    "shrincs-stateless": (5777, 49),
+    "shrincs-k1": (548 + 1, 49),
+    "shrincs-k5": (612 + 1, 49),
+    "shrincs-stateless": (5777 + 1, 49),
 }
 
 OP_0, OP_PUSHDATA1, OP_PUSHDATA2, OP_PUSHDATA4 = 0x00, 0x4C, 0x4D, 0x4E
@@ -567,7 +568,8 @@ SCHEME_NAMES = {
     "shrincs-stateless": "SHRINCS stateless",
 }
 # Signer -> (SIG, KEY). The six parameter sets push their plain key; SHRINCS pushes
-# `flag || pk`, 1 + 48 (shrincs-bip at ab78e53).
+# `flag || pk`, 1 + 48, and its SIG ends in a hash_type byte (sizes from shrincs-bip at
+# aba7b30, the flag and hash_type bytes from CHECKSIGMUX at ae38afd).
 SIGNERS = {SCHEME_NAMES[scheme]: sizes for scheme, sizes in SIGNER_SIZES.items()}
 BLOCK_WEIGHT = 4_000_000
 PQDATA_AREA = 10_000_000

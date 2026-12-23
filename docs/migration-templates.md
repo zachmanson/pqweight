@@ -14,13 +14,13 @@ This doc is the spec both implementations are written from: `crates/pqweight/src
 | Falcon-512 | `falcon-512` | 666 (fixed padded size) | 897 |
 | SLH-DSA-128s | `slh-dsa-128s` | 7,856 | 32 |
 | SLH-DSA-128f | `slh-dsa-128f` | 17,088 | 32 |
-| SHRINCS stateful k=1 | `shrincs-k1` | 548 | 49 (`flag \|\| pk`) |
-| SHRINCS stateful k=5 | `shrincs-k5` | 612 | 49 (`flag \|\| pk`) |
-| SHRINCS stateless | `shrincs-stateless` | 5,777 | 49 (`flag \|\| pk`) |
+| SHRINCS stateful k=1 | `shrincs-k1` | 549 (548 + `hash_type`) | 49 (`flag \|\| pk`) |
+| SHRINCS stateful k=5 | `shrincs-k5` | 613 (612 + `hash_type`) | 49 (`flag \|\| pk`) |
+| SHRINCS stateless | `shrincs-stateless` | 5,778 (5,777 + `hash_type`) | 49 (`flag \|\| pk`) |
 
-Sources: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2 (the SHA2 and SHAKE parameter sets have the same sizes), Falcon-512 from the round-3 spec Table 3.3 (`sbytelen`, the padded size; PQClean's unpadded `falcon-512` allows up to 752). All cross-checked against PQClean's `api.h`. SHRINCS from the draft BIP `SHRINCS/shrincs-bip` at commit `ab78e53` (2026-11-30): stateful is 532 + 16k bytes for k ≤ 8, stateless is `SHRINCS_SL_SIGNATURE_SIZE`, and the 48-byte key is pushed with its 1-byte flag, as leaf version 0xC2 reads it, in every template. SHRINCS rows are Signers, not Parameter sets: a stateful signature grows with k.
+Sources: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2 (the SHA2 and SHAKE parameter sets have the same sizes), Falcon-512 from the round-3 spec Table 3.3 (`sbytelen`, the padded size; PQClean's unpadded `falcon-512` allows up to 752). All cross-checked against PQClean's `api.h`. SHRINCS from the draft BIP `SHRINCS/shrincs-bip` at commit `aba7b30` (2026-12-13): stateful is 532 + 16k bytes for k ≤ 8, stateless is `SHRINCS_SL_SIGNATURE_SIZE`, and the key is 48. The generic leaf version 0xC2 draft, `pqc-workgroup/CHECKSIGMUX` at commit `ae38afd` (2026-12-14), adds 1 byte to each: a flag before the key and a `hash_type` at the end of every non-empty signature. SHRINCS rows carry both in every template. They come from the leaf format, not from SHRINCS, and no document assigns SHRINCS a flag value yet. SHRINCS rows are Signers, not Parameter sets: a stateful signature grows with k.
 
-Below, `SIG` is a PQ signature and `PK` a PQ public key: that many bytes, contents irrelevant. A PQ signature is `SIG` bytes whatever the signature it replaces was (64, 65 or a DER length). There is no separate sighash byte.
+Below, `SIG` is a PQ signature and `PK` a PQ public key: that many bytes, contents irrelevant. A PQ signature is `SIG` bytes whatever the signature it replaces was (64, 65 or a DER length). There is no separate sighash byte, except for SHRINCS, whose `SIG` includes the `hash_type` byte above, one per signature.
 
 ## Encoding rules
 
@@ -144,15 +144,15 @@ The synthetic transactions `pqweight table` prices (ticket 03 of the weight-tabl
 
 ### Signers
 
-The six parameter sets of "Sizes", plus three SHRINCS rows. SHRINCS sizes come from the draft BIP `SHRINCS/shrincs-bip` at commit `ab78e53e09736576adc53a76a0e6aa0efbc8b6b7` (2026-11-30), `SHRINCS.md` and `leaf-version-0xC2.mediawiki`:
+The six parameter sets of "Sizes", plus three SHRINCS rows. SHRINCS sizes come from the draft BIP `SHRINCS/shrincs-bip` at commit `aba7b302fbd97059a52f06c3feb2acde9d3f56e0` (2026-12-13), `SHRINCS.md`. The flag and `hash_type` bytes come from `pqc-workgroup/CHECKSIGMUX` at commit `ae38afd094107eb123dd9c947f541d47a7c3be413029e9520d0975c62ff2df18` (2026-12-14), `leaf-version-0xc2.mediawiki`:
 
 | Signer | `SIG` | `KEY` (bytes the leaf pushes) |
 |---|---|---|
-| SHRINCS stateful k=1 | 548 | 49 |
-| SHRINCS stateful k=5 | 612 | 49 |
-| SHRINCS stateless | 5,777 | 49 |
+| SHRINCS stateful k=1 | 549 | 49 |
+| SHRINCS stateful k=5 | 613 | 49 |
+| SHRINCS stateless | 5,778 | 49 |
 
-A stateful signature is leaf height 1 + randomizer 16 + leaf index 1 (for k ≤ 8) + an FXMSS signature of `2 + 512 + 16k`, so 532 + 16k. The 48-byte public key is pushed as `flag || pk` (49), the algorithm flag that leaf version `0xC2` reads. For the six parameter sets `KEY` is the plain public key, `PK`: no BIP defines a flag byte for them.
+A stateful signature is leaf height 1 + randomizer 16 + leaf index 1 (for k ≤ 8) + an FXMSS signature of `2 + 512 + 16k`, so 532 + 16k; a stateless one is 5,777. `SIG` is that plus the 1-byte `hash_type` leaf version `0xC2` requires as a signature's last byte. The 48-byte public key is pushed as `flag || pk` (49), the algorithm flag that leaf version reads. For the six parameter sets `KEY` is the plain public key, `PK` (no BIP defines a flag byte for them), and `SIG` has no sighash byte, so SHRINCS rows carry 2 bytes the others don't.
 
 ### Byte layout
 
@@ -181,7 +181,7 @@ Every regime other than (a) is a hypothetical from public discussion, not a prop
 - **(c)** moves each signature item, its length prefix included, out of the witness into a separate pqdata area that does not count toward 4,000,000 WU. The witness keeps `[leaf, control block]`, so its item count stays 1 byte. The pqdata area holds the items as they left, so pqdata bytes are P: each signature with its length prefix (the area's own encoding isn't specified anywhere; sipa's styled witness keeps the witness encoding, length prefixes included). 10,000,000 bytes per block is ajtowns' sizing. No proposal prices pqdata, so there is no fee. ajtowns' 100 kB per-transaction pqdata cap is never reached (at most 2 × (3 + 17,088) = 34,182).
 - **Ratio** = weight ÷ the baseline's weight (today), as hundredths rounded half up: ⌊(100 × weight + ⌊baseline / 2⌋) / baseline⌋.
 
-Every PQ signature exceeds tapscript's 520-byte stack element limit, so every row assumes a leaf version whose limits admit its sizes. SLH-DSA-128f (17,088) also exceeds the 6,000-byte limit of leaf version `0xC2`.
+Every PQ signature exceeds tapscript's 520-byte stack element limit, so every row assumes a leaf version whose limits admit its sizes. Both SLH-DSA signatures (7,856 and 17,088) also exceed the 6,000-byte limit of leaf version `0xC2`.
 
 ### Worked check
 
