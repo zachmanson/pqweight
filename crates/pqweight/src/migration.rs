@@ -155,7 +155,7 @@ pub enum BaselineSpendType {
     /// Migrates to a witness-carried script with an empty scriptSig.
     P2shMultisig(MultisigThreshold),
     /// Empty scriptSig, witness `[stack items, leaf, control block]` whose leaf
-    /// is a **Single-key leaf**. Migrates to a PQ key in the leaf, a PQ
+    /// is a **Single-key leaf**. Migrates to a new key in the leaf, a new
     /// signature in place of the Schnorr one (if any), and a control block
     /// without the internal key (see [`leaf_spend`]).
     P2trScriptPathSingleKey,
@@ -164,7 +164,7 @@ pub enum BaselineSpendType {
     P2trScriptPathMultiKey,
     /// Empty scriptSig, witness `[stack items, script]` whose script is a
     /// **Contract script**. Migrates by swapping every key and signature for a
-    /// PQ one and keeping every other byte (see [`contract_spend`]).
+    /// new one and keeping every other byte (see [`contract_spend`]).
     P2wshContract,
     /// scriptSig is one push of `0020<32-byte script hash>`, witness as for a
     /// P2WSH contract.
@@ -358,8 +358,8 @@ pub struct Migration {
     /// limit. This is policy, not consensus (ADR-0002). `None` when there is
     /// no migrated total to check.
     pub exceeds_relay_limit: Option<bool>,
-    /// The stated facts this migration relies on (ADR-0002): Bitcoin has no PQ
-    /// opcode, so every template is an assumption, not an enforced rule.
+    /// The stated facts this migration relies on (ADR-0002): Bitcoin has no
+    /// opcode for these signatures, so every template is an assumption, not an enforced rule.
     pub assumptions: Vec<String>,
     /// What the migrated transaction's PQ signatures take up, for
     /// [`Migration::regime_weight`]. Zero for a signer that isn't post-quantum.
@@ -463,7 +463,7 @@ fn assumptions(
 /// Segwit marker and flag.
 const MARKER_AND_FLAG_SIZE: u64 = 2;
 
-/// Migrates every input of a raw serialized transaction to PQ signatures of
+/// Migrates every input of a raw serialized transaction to signatures of
 /// the given **Signature sizes**. `sizes_assumptions` are the stated facts
 /// that come with those sizes (such as [`ParameterSet::assumptions`]); they
 /// go in [`Migration::assumptions`] after the base assumptions.
@@ -496,7 +496,7 @@ pub fn migrate(
         })
         .collect();
     // The migrated transaction has a witness section if the original did, or if
-    // any input gains a PQ witness. Then every input needs at least an item
+    // any input gains a migrated witness. Then every input needs at least an item
     // count; otherwise (only no-op inputs, all legacy) it stays legacy.
     let migrated_is_segwit = tx.inputs.iter().any(|input| input.witness.is_some())
         || spend_types
@@ -578,7 +578,7 @@ pub fn migrate(
     })
 }
 
-/// How many PQ signatures a mapped input's migrated witness holds, and how
+/// How many new signatures a mapped input's migrated witness holds, and how
 /// many items that witness has in all. Mirrors [`migrated_witness_size`]: a
 /// template added or changed there must change here too (the Second
 /// calculation's regime check catches a mismatch).
@@ -642,7 +642,7 @@ fn migrated_script_sig(spend_type: BaselineSpendType, original: &[u8]) -> &[u8] 
 }
 
 /// Bytes of the migrated witness for a mapped input in a migrated transaction
-/// that has a witness section: the PQ template for every spend type but the
+/// that has a witness section: the migrated template for every spend type but the
 /// no-op ones, which keep the witness they have (an empty one if they had
 /// none). [`migrated_signatures`] repeats this match for the Pricing regimes:
 /// keep the two in step.
@@ -852,8 +852,8 @@ impl LeafSpend<'_> {
     }
 
     /// Bytes of the migrated witness `[stack items, leaf, control block]`: each
-    /// signature becomes a PQ signature, each of the leaf's 32-byte key pushes
-    /// becomes a PQ key push, and the control block drops the internal key,
+    /// signature becomes a new signature, each of the leaf's 32-byte key pushes
+    /// becomes a new key push, and the control block drops the internal key,
     /// keeping the leaf-version byte and the Merkle path (empty for a
     /// single-leaf tree). Every other byte is unchanged.
     fn migrated_witness_size(&self, sizes: SignatureSizes) -> u64 {
@@ -1006,7 +1006,7 @@ struct ContractSpend<'a> {
 
 impl ContractSpend<'_> {
     /// Whether the script contains `OP_CHECKMULTISIG` or
-    /// `OP_CHECKMULTISIGVERIFY`, so the migration relies on PQ keeping that
+    /// `OP_CHECKMULTISIGVERIFY`, so the migration relies on a soft fork keeping that
     /// opcode's layout.
     fn uses_checkmultisig(&self) -> bool {
         read_script_elements(self.script).is_some_and(|ops| {
@@ -1020,8 +1020,8 @@ impl ContractSpend<'_> {
     }
 
     /// Bytes of the migrated witness `[stack items, script]`: every signature
-    /// becomes a PQ signature, every public key (on the stack or pushed in the
-    /// script) a PQ public key. Every other byte is unchanged.
+    /// becomes a new signature, every public key (on the stack or pushed in the
+    /// script) a new public key. Every other byte is unchanged.
     fn migrated_witness_size(&self, sizes: SignatureSizes) -> u64 {
         let item = |len: u64| compact_size_len(len) + len;
         let public_key = sizes.public_key;
@@ -1308,7 +1308,7 @@ fn script_number_len(value: u8) -> u64 {
 }
 
 /// Bytes of the literal-swap multisig template witness
-/// `[dummy, m PQ signatures, OP_m <n PQ keys> OP_n OP_CHECKMULTISIG]`: the item
+/// `[dummy, m signatures, OP_m <n keys> OP_n OP_CHECKMULTISIG]`: the item
 /// count plus each item with its compact-size length prefix.
 fn multisig_witness_size(threshold: MultisigThreshold, sizes: SignatureSizes) -> u64 {
     let m = u64::from(threshold.m);

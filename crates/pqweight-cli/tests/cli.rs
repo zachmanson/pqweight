@@ -1002,6 +1002,7 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
         serde_json::json!({
             "scheme": "ml-dsa-44",
             "post_quantum": true,
+            "assumptions": [],
             "signature_sizes": {"signature": 2420, "public_key": 1312},
             "fee_rate": 1.5,
             "counts": {"parsed": 3, "fully_mapped": 2, "partially_mapped": 1,
@@ -2162,7 +2163,7 @@ assumptions
             builtin_rest.trim_end()
         )
     );
-    // JSON: only the scheme and whether it is post-quantum differ.
+    // JSON: only the scheme, whether it is post-quantum and the assumptions differ.
     assert!(custom_json.status.success(), "{}", stderr(&custom_json));
     let mut custom_json: serde_json::Value = serde_json::from_str(&stdout(&custom_json)).unwrap();
     let builtin_json: serde_json::Value = serde_json::from_str(&stdout(&builtin_json)).unwrap();
@@ -2170,6 +2171,11 @@ assumptions
     custom_json["scheme"] = "ml-dsa-44".into();
     assert_eq!(custom_json["post_quantum"], serde_json::Value::Null);
     custom_json["post_quantum"] = true.into();
+    assert_eq!(
+        custom_json["assumptions"],
+        serde_json::json!([CUSTOM_ML_DSA_44_ASSUMPTION])
+    );
+    custom_json["assumptions"] = serde_json::json!([]);
     assert_eq!(custom_json, builtin_json);
 }
 
@@ -2541,7 +2547,7 @@ fn migrate_with_a_proposal_scheme_states_where_its_sizes_come_from() {
         ),
         (
             "p521-shrincs-stateless",
-            &[SHRINCS_SOURCE, waystone, "131 + 5,777", "1 + 66 + 48"],
+            &[SHRINCS_SOURCE, waystone, "131 + 5777", "1 + 66 + 48"],
             &["k-th signature", "not post-quantum"],
         ),
     ];
@@ -2602,6 +2608,29 @@ fn aggregate_names_its_scheme_and_marks_it_when_it_is_not_post_quantum() {
         assert_eq!(first, format!("scheme: {}", label(scheme)));
         assert_eq!(first.contains("not post-quantum"), !post_quantum);
         assert_eq!(json["post_quantum"], post_quantum, "{scheme}");
+    }
+}
+
+#[test]
+fn aggregate_states_where_a_schemes_sizes_come_from() {
+    let stdin = format!("{}\n", p2wpkh_fixture().hex);
+
+    for (scheme, source) in [
+        ("p521", HASHSTONE_COMMIT),
+        ("shrincs-k1", SHRINCS_SOURCE),
+        (
+            "p521-shrincs-k1",
+            "from Waystone's proposal text (2026-12-17) only",
+        ),
+        ("falcon-512", "Falcon-512 signatures are padded"),
+    ] {
+        let text = stdout(&run(&["aggregate", "--scheme", scheme], Some(&stdin)));
+        let json = run(&["aggregate", "--scheme", scheme, "--json"], Some(&stdin));
+        let json: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+
+        assert_eq!(text.matches(source).count(), 1, "{scheme}: {text}");
+        let listed = json["assumptions"].to_string();
+        assert_eq!(listed.matches(source).count(), 1, "{scheme}: {listed}");
     }
 }
 

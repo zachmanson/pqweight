@@ -25,17 +25,17 @@ use slh_dsa::{Sha2_128f, Sha2_128s};
 
 const MESSAGE: &[u8] = b"pqweight size check";
 
-/// The bytes of a signature and of a public key, in that order.
-type Bytes = (u64, u64);
+/// How many bytes a signature and a public key take, in that order.
+type SizePair = (u64, u64);
 
 /// The sizes of a signature and public key that go on-chain as their library
 /// serializes them.
-fn measured(signature: &[u8], public_key: &[u8]) -> Bytes {
+fn measured(signature: &[u8], public_key: &[u8]) -> SizePair {
     (signature.len() as u64, public_key.len() as u64)
 }
 
 /// The sizes pqweight cites.
-fn cited(sizes: SignatureSizes) -> Bytes {
+fn cited(sizes: SignatureSizes) -> SizePair {
     (sizes.signature, sizes.public_key)
 }
 
@@ -120,7 +120,7 @@ impl fn_dsa::RngCore for FixedRng {
 
 impl fn_dsa::CryptoRng for FixedRng {}
 
-fn ml_dsa_sizes<P: MlDsaParams>() -> Bytes {
+fn ml_dsa_sizes<P: MlDsaParams>() -> SizePair {
     let key = ml_dsa::SigningKey::<P>::from_seed(&[7; 32].into());
     let public_key = key.verifying_key();
     let signature: ml_dsa::Signature<P> = key.sign(MESSAGE);
@@ -153,7 +153,7 @@ fn a_real_ml_dsa_87_signature_and_key_have_the_cited_sizes() {
 }
 
 /// SHA2 only: the SHAKE parameter sets have the same sizes.
-fn slh_dsa_sizes<P: slh_dsa::ParameterSet>() -> Bytes {
+fn slh_dsa_sizes<P: slh_dsa::ParameterSet>() -> SizePair {
     let key = slh_dsa::SigningKey::<P>::new(&mut FixedRng(7));
     let public_key = key.verifying_key();
     let signature: slh_dsa::Signature<P> = key.sign(MESSAGE);
@@ -212,7 +212,7 @@ fn a_real_falcon_512_signature_and_key_have_the_cited_padded_sizes() {
 
 /// The sizes of a SHRINCS signature after `earlier_signatures` others from the
 /// same key, or of a stateless one for `None`.
-fn shrincs_sizes(earlier_signatures: Option<u64>) -> Bytes {
+fn shrincs_sizes(earlier_signatures: Option<u64>) -> SizePair {
     // Depth 5 makes 6 signatures. At depth 4 the fifth would be the key's last
     // one, which is 16 bytes shorter than 532 + 16k.
     let structure = TreeStructure::Unbalanced { depth: 5 };

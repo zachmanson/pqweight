@@ -1128,6 +1128,7 @@ fn aggregate_json(
             )
         })
         .collect();
+    let assumptions: Vec<String> = sizes.assumptions().iter().map(|a| json_string(a)).collect();
     let blocks_field = if blocks {
         let rows: Vec<String> = result.blocks.iter().map(block_row_json).collect();
         format!(r#","blocks":[{}]"#, rows.join(","))
@@ -1135,7 +1136,7 @@ fn aggregate_json(
         String::new()
     };
     format!(
-        r#"{{"scheme":"{}","post_quantum":{},"signature_sizes":{},"fee_rate":{},"counts":{{"parsed":{},"fully_mapped":{},"partially_mapped":{},"unmapped_inputs":{},"parse_errors":{}}},"baseline":{},"migrated":{migrated},"partially_mapped":{}{fee_field},"regimes":{regimes},"breakdown":[{}],"key_exposure":[{}]{blocks_field},"errors":[{}]}}"#,
+        r#"{{"scheme":"{}","post_quantum":{},"signature_sizes":{},"fee_rate":{},"counts":{{"parsed":{},"fully_mapped":{},"partially_mapped":{},"unmapped_inputs":{},"parse_errors":{}}},"baseline":{},"migrated":{migrated},"partially_mapped":{}{fee_field},"regimes":{regimes},"breakdown":[{}],"key_exposure":[{}]{blocks_field},"assumptions":[{}],"errors":[{}]}}"#,
         sizes.json_name(),
         post_quantum_json(sizes.signature_sizes()),
         signature_sizes_json(sizes.signature_sizes()),
@@ -1152,6 +1153,7 @@ fn aggregate_json(
         ),
         breakdown.join(","),
         exposure.join(","),
+        assumptions.join(","),
         errors.join(","),
     )
 }
@@ -1365,11 +1367,12 @@ fn aggregate_human(result: &AggregateResult, sizes: Sizes, blocks: bool) -> Stri
             lines.push(format!("- line {}: {}", error.line, error.message));
         }
     }
-    // User-supplied sizes say so. A named scheme's own lines (its sources,
-    // Falcon-512's padding) are `migrate`'s to state.
-    if let Sizes::UserSupplied(_) = sizes {
+    // Only the lines about the sizes: the templates' own are `migrate`'s to
+    // state, since they depend on each transaction's inputs.
+    let assumptions = sizes.assumptions();
+    if !assumptions.is_empty() {
         lines.push("assumptions".to_string());
-        for assumption in sizes.assumptions() {
+        for assumption in assumptions {
             lines.push(format!("  - {assumption}"));
         }
     }
@@ -1718,25 +1721,25 @@ fn migrate_human(
     let mut lines = vec![migrate_summary(baseline, migration, sizes, fees)];
 
     // Today vs migrated; "-" where there's no migrated total.
-    let pq = |value: Option<u64>| value.map_or_else(dash, grouped);
+    let shown = |value: Option<u64>| value.map_or_else(dash, grouped);
     let mut rows = vec![
         cells(&["", "today", "migrated"]),
         vec![
             "weight (WU)".to_string(),
             grouped(baseline.weight),
-            pq(migrated.map(|total| total.weight)),
+            shown(migrated.map(|total| total.weight)),
         ],
         vec![
             "vsize (vB)".to_string(),
             grouped(baseline.vsize),
-            pq(migrated.map(|total| total.vsize)),
+            shown(migrated.map(|total| total.vsize)),
         ],
     ];
-    if let Some((rate, baseline_fee, pq_fee)) = fees {
+    if let Some((rate, baseline_fee, migrated_fee)) = fees {
         rows.push(vec![
             format!("fee (sat, {rate} sat/vB)"),
             grouped(baseline_fee),
-            pq(pq_fee),
+            shown(migrated_fee),
         ]);
     }
     lines.push(String::new());
@@ -1820,10 +1823,10 @@ fn migrate_summary(
         "{scheme}: {} the weight",
         times(total.weight, baseline.weight)
     );
-    if let Some((_, baseline_fee, Some(pq_fee))) = fees
+    if let Some((_, baseline_fee, Some(migrated_fee))) = fees
         && baseline_fee > 0
     {
-        let _ = write!(summary, ", {} the fee", times(pq_fee, baseline_fee));
+        let _ = write!(summary, ", {} the fee", times(migrated_fee, baseline_fee));
     }
     summary
 }
@@ -1950,10 +1953,10 @@ fn migrate_json(
     let fee_field = match (fee_rate, &migration.migrated) {
         (Some(rate), Some(total)) => {
             let baseline_fee = fee(baseline.vsize, rate);
-            let pq_fee = fee(total.vsize, rate);
+            let migrated_fee = fee(total.vsize, rate);
             format!(
-                r#","fee":{{"baseline":{baseline_fee},"pq":{pq_fee},"difference":{}}}"#,
-                pq_fee.abs_diff(baseline_fee)
+                r#","fee":{{"baseline":{baseline_fee},"pq":{migrated_fee},"difference":{}}}"#,
+                migrated_fee.abs_diff(baseline_fee)
             )
         }
         _ => String::new(),

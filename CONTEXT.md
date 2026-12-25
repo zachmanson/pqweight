@@ -112,7 +112,7 @@ A tapscript leaf (version `0xc0`) with two or more signature checks (`OP_CHECKSI
 _Avoid_: tapscript multisig, multi_a (for the whole class)
 
 **Contract script**:
-A P2WSH or P2SH-P2WSH witnessScript other than standard multisig, such as a hashlock, timelock or Lightning script. Its Migration template swaps every key and signature for a PQ one, whether in the script or on the stack, and carries every other byte unchanged.
+A P2WSH or P2SH-P2WSH witnessScript other than standard multisig, such as a hashlock, timelock or Lightning script. Its Migration template swaps every key and signature for a new one, whether in the script or on the stack, and carries every other byte unchanged.
 _Avoid_: HTLC, custom script
 
 **Multisig threshold**:

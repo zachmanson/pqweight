@@ -122,8 +122,8 @@ impl ProposalSigner {
             Self::P521ShrincsK1 | Self::P521ShrincsStateless => vec![
                 BIP_363.to_string(),
                 format!(
-                    "P-521 + SHRINCS is one signature of 131 + {} bytes and one key of 1 + 66 + 48 bytes (key type, P-521, SHRINCS), {WAYSTONE}",
-                    if self.k().is_some() { "548" } else { "5,777" }
+                    "P-521 + SHRINCS is one signature of {WAYSTONE_P521_SIGNATURE} + {} bytes and one key of 1 + {P521_KEY} + {SHRINCS_KEY} bytes (key type, P-521, SHRINCS), {WAYSTONE}",
+                    self.sizes().signature - WAYSTONE_P521_SIGNATURE
                 ),
             ],
         };

@@ -10,7 +10,7 @@ and measures it. It compares:
   `total_size`, and the weight, vsize and pqdata bytes under each Pricing regime
   ("Pricing regimes on migrated transactions"): it finds the PQ signature items in the
   witness it built, takes them out for (c), and prices (b) from their bytes. A Signer that
-  is not post-quantum has none, so every regime gives today's weight.
+  is not post-quantum has none, so every regime gives the migrated weight.
 
 Then it sums its own per-transaction regime numbers and compares them with
 `pqweight aggregate --json --fee-rate 10` on the same lines: weight, vsize, pqdata
@@ -291,7 +291,7 @@ def multisig_threshold(spend: dict) -> tuple[int, int]:
 
 
 # Baseline spend type label (as pqweight prints it) -> builder taking the input's
-# (scriptSig, witness), its pqweight result and the PQ signature and key, and returning
+# (scriptSig, witness), its pqweight result and the new signature and key, and returning
 # the migrated (scriptSig, witness).
 TEMPLATES = {
     "coinbase": lambda script_sig, witness, spend, sig, pk: (script_sig, witness),

@@ -111,7 +111,7 @@ slh-dsa-128f                       17,491       4,373    40.0x                43
 hypothetical pricing (1:6 discount, pqdata area): pqweight table
 ```
 
-If an input has no PQ template, there's no total: you get which inputs are unmapped and why, then the added weight of the mapped inputs per signature type, with no fee. `--scheme <scheme>` prints `migrate --scheme <scheme>`'s output instead. For JSON, use `migrate --json`.
+If an input has no Migration template, there's no total: you get which inputs are unmapped and why, then the added weight of the mapped inputs per signature type, with no fee. `--scheme <scheme>` prints `migrate --scheme <scheme>`'s output instead. For JSON, use `migrate --json`.
 
 For one signature type, per input:
 
@@ -248,7 +248,7 @@ How to read it:
 - **Breakdown** splits inputs by spend type (and by Unmapped reason), so you can see which spend types drive the growth. WU columns are Input weight. Mapped rows are sorted by `added WU`, the block space migrating that spend type would add; `% added` is its share of the total Added weight, the same total as the key exposure table's. Unmapped rows have no Added weight and are sorted by baseline Input weight.
 - **Key exposure** splits the same inputs by where their public key sat before the spend. `Exposed in output` (P2TR, P2PK) is open to a long-exposure quantum attack; `Hashed until spend` (P2WPKH, P2PKH, ...) only once the key is revealed. `added WU` is the block space migrating just that group would add.
 
-`--json` prints the same report as one object (`scheme`, `post_quantum`, `signature_sizes`, `fee_rate`, `counts`, `baseline`, `migrated`, `partially_mapped`, `fee`, `regimes`, `breakdown`, `key_exposure`, `errors`), using `migrate --json`'s names for spend types, thresholds and Unmapped reasons. `migrated` and `regimes` are `null` when no transaction is fully mapped, `fee` is left out without `--fee-rate`, and each regime's `fee` is `null` without it (and always under (c)). `blocks_needed` is exact, not rounded. `migrate --json` gives the same per-transaction `regimes` (weight, vsize, pqdata bytes):
+`--json` prints the same report as one object (`scheme`, `post_quantum`, `signature_sizes`, `fee_rate`, `counts`, `baseline`, `migrated`, `partially_mapped`, `fee`, `regimes`, `breakdown`, `key_exposure`, `assumptions`, `errors`), where `assumptions` says where the sizes come from, using `migrate --json`'s names for spend types, thresholds and Unmapped reasons. `migrated` and `regimes` are `null` when no transaction is fully mapped, `fee` is left out without `--fee-rate`, and each regime's `fee` is `null` without it (and always under (c)). `blocks_needed` is exact, not rounded. `migrate --json` gives the same per-transaction `regimes` (weight, vsize, pqdata bytes):
 
 ```sh
 pqweight aggregate --scheme ml-dsa-44 --json sample.txt | jq '.breakdown[] | select(.status == "mapped") | [.spend_type, .added_weight]'
@@ -269,7 +269,7 @@ pqweight move-cost --json <snapshot> | jq '.total.above_dust'
 
 ### Weight and fee per signature type and pricing regime
 
-`table` prints, in aligned columns, what one typical transaction (1-in/1-out, 1-in/2-out, 2-in/2-out) weighs and costs when every input spends a depth-1 P2MR leaf with each `--scheme`. Each row is priced under three **Pricing regimes**: (a) today's segwit weight, (b) PQ signature bytes at 4/6 WU (a hypothetical example, not a proposal) and (c) signatures in a separate 10 MB pqdata area outside the weight limit. Columns: weight, vsize, fee at 10 sat/vB, ratio to the same shape spent by P2TR key-path today, and max transactions per block. Footnotes state every assumption. `--markdown` prints the same tables as markdown, ready to paste into a post or issue; `--json` gives the same numbers. The byte layouts are in [docs/migration-templates.md](docs/migration-templates.md), "Transaction shape".
+`table` prints, in aligned columns, what one typical transaction (1-in/1-out, 1-in/2-out, 2-in/2-out) weighs and costs when every input spends a depth-1 P2MR leaf with each `--scheme`. Each row is priced under three **Pricing regimes**: (a) today's segwit weight, (b) PQ signature bytes at 4/6 WU (a hypothetical example, not a proposal) and (c) PQ signatures in a separate 10 MB pqdata area outside the weight limit. (b) and (c) leave secp256k1 and P-521 signatures as they are. Columns: weight, vsize, fee at 10 sat/vB, ratio to the same shape spent by P2TR key-path today, and max transactions per block. Footnotes state every assumption. `--markdown` prints the same tables as markdown, ready to paste into a post or issue; `--json` gives the same numbers. The byte layouts are in [docs/migration-templates.md](docs/migration-templates.md), "Transaction shape".
 
 ```
 pqweight table
