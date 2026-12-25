@@ -244,26 +244,25 @@ fn p2tr_single_key_leaf_is_migrated_with_the_pq_key_in_the_leaf_and_no_internal_
     //   + signature: 3-byte length prefix + 2420 = 2423
     //   + leaf: OP_PUSHDATA2 3 + 1312 key + OP_CHECKSIG 1 = 1316, plus its
     //     3-byte length prefix = 1319
-    //   + control block: the internal key is dropped and, since a depth-zero
-    //     P2MR tree is anyone-can-spend (BIP 360 0.12.0), the leaf spends at
-    //     depth 1: leaf-version byte + one 32-byte sibling = 33, plus its
-    //     1-byte length prefix = 34
-    //   = 1 + 2423 + 1319 + 34 = 3777 WU.
+    //   + control block: the internal key is dropped and the leaf stays at
+    //     depth zero (BIP 360 0.13.0), so the leaf-version byte alone, plus
+    //     its 1-byte length prefix = 2
+    //   = 1 + 2423 + 1319 + 2 = 3745 WU.
     // Non-witness part: empty scriptSig, 32 + 4 + 1 + 4 = 41 bytes = 164 WU.
-    // Input template weight: 164 + 3777 = 3941 WU.
+    // Input template weight: 164 + 3745 = 3909 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2trScriptPathSingleKey,
-            3941
+            3909
         )]
     );
 
     // Stripped size and marker are unchanged, so migrated weight
-    // = 465 (Oracle) - 135 + 3777 = 4107 WU, vsize ceil(4107 / 4) = 1027.
+    // = 465 (Oracle) - 135 + 3745 = 4075 WU, vsize ceil(4075 / 4) = 1019.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 4107);
-    assert_eq!(total.vsize, 1027);
+    assert_eq!(total.weight, 4075);
+    assert_eq!(total.vsize, 1019);
 }
 
 #[test]
@@ -271,28 +270,28 @@ fn p2tr_single_key_leaf_pushes_the_pq_key_with_the_shortest_push() {
     let tx = load_fixture("p2tr-scriptpath");
 
     // Same fixture as above: 164 WU non-witness, control block migrates to
-    // depth 1, 33 bytes + 1-byte prefix = 34, item count 1.
+    // 1 byte + 1-byte prefix = 2, item count 1.
     // SLH-DSA-128s: 32-byte key, so the leaf keeps its direct push and stays
     // 34 bytes (+1 prefix = 35). Signature 3 + 7856 = 7859.
-    //   1 + 7859 + 35 + 34 = 7929; 164 + 7929 = 8093 WU.
+    //   1 + 7859 + 35 + 2 = 7897; 164 + 7897 = 8061 WU.
     // Falcon-512: 897-byte key needs OP_PUSHDATA2: leaf 3 + 897 + 1 = 901
     // (+3 prefix = 904). Signature 3 + 666 = 669.
-    //   1 + 669 + 904 + 34 = 1608; 164 + 1608 = 1772 WU.
+    //   1 + 669 + 904 + 2 = 1576; 164 + 1576 = 1740 WU.
     // ML-DSA-65: 1,952-byte key, OP_PUSHDATA2: leaf 3 + 1952 + 1 = 1956
     // (+3 prefix = 1959). Signature 3 + 3309 = 3312.
-    //   1 + 3312 + 1959 + 34 = 5306; 164 + 5306 = 5470 WU.
+    //   1 + 3312 + 1959 + 2 = 5274; 164 + 5274 = 5438 WU.
     // ML-DSA-87: 2,592-byte key: leaf 3 + 2592 + 1 = 2596 (+3 = 2599).
     // Signature 3 + 4627 = 4630.
-    //   1 + 4630 + 2599 + 34 = 7264; 164 + 7264 = 7428 WU.
+    //   1 + 4630 + 2599 + 2 = 7232; 164 + 7232 = 7396 WU.
     // SLH-DSA-128f: 32-byte key, leaf 34 (+1 = 35). Signature 17,088 bytes
     // still fits a 3-byte CompactSize prefix: 3 + 17088 = 17091.
-    //   1 + 17091 + 35 + 34 = 17161; 164 + 17161 = 17325 WU.
+    //   1 + 17091 + 35 + 2 = 17129; 164 + 17129 = 17293 WU.
     let cases = [
-        (ParameterSet::SlhDsa128s, 8093),
-        (ParameterSet::Falcon512, 1772),
-        (ParameterSet::MlDsa65, 5470),
-        (ParameterSet::MlDsa87, 7428),
-        (ParameterSet::SlhDsa128f, 17325),
+        (ParameterSet::SlhDsa128s, 8061),
+        (ParameterSet::Falcon512, 1740),
+        (ParameterSet::MlDsa65, 5438),
+        (ParameterSet::MlDsa87, 7396),
+        (ParameterSet::SlhDsa128f, 17293),
     ];
     for (parameter_set, expected) in cases {
         let migration = migrate(&tx, parameter_set.sizes(), &parameter_set.assumptions())
@@ -326,19 +325,19 @@ fn p2tr_inscription_envelope_keeps_its_data_bytes_unchanged() {
     //   item count 1 + signature 2423
     //   + leaf: 83 - 33 (direct key push) + 1315 (OP_PUSHDATA2 key push) = 1365,
     //     plus its 3-byte prefix = 1368
-    //   + control block at depth 1: 33 + 1 = 34
-    //   = 3826; 164 non-witness + 3826 = 3990 WU.
+    //   + control block at depth zero: 1 + 1 = 2
+    //   = 3794; 164 non-witness + 3794 = 3958 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2trScriptPathSingleKey,
-            3990
+            3958
         )]
     );
-    // 562 (Oracle) - 184 + 3826 = 4204 WU, vsize ceil(4204 / 4) = 1051.
+    // 562 (Oracle) - 184 + 3794 = 4172 WU, vsize ceil(4172 / 4) = 1043.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 4204);
-    assert_eq!(total.vsize, 1051);
+    assert_eq!(total.weight, 4172);
+    assert_eq!(total.vsize, 1043);
 }
 
 #[test]
@@ -357,21 +356,21 @@ fn p2tr_dropped_tag_leaf_is_migrated_alongside_a_key_path_input() {
     // = 1 + 65 + 40 + 34 = 140 bytes.
     //   item count 1 + signature 2423
     //   + leaf: 39 - 33 + 1315 = 1321, plus its 3-byte prefix = 1324
-    //   + control block at depth 1: 33 + 1 = 34
-    //   = 3782; 164 + 3782 = 3946 WU.
+    //   + control block at depth zero: 1 + 1 = 2
+    //   = 3750; 164 + 3750 = 3914 WU.
     // Input 1 is a key-path spend (witness 1 + 65 = 66 bytes), migrated to
     // [PQ signature, PQ key]: 1 + 2423 + 1315 = 3739; 164 + 3739 = 3903 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![
-            Summary::Mapped(BaselineSpendType::P2trScriptPathSingleKey, 3946),
+            Summary::Mapped(BaselineSpendType::P2trScriptPathSingleKey, 3914),
             Summary::Mapped(BaselineSpendType::P2trKeyPath, 3903),
         ]
     );
-    // 872 (Oracle) - 140 - 66 + 3782 + 3739 = 8187 WU, vsize ceil(8187 / 4) = 2047.
+    // 872 (Oracle) - 140 - 66 + 3750 + 3739 = 8155 WU, vsize ceil(8155 / 4) = 2039.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 8187);
-    assert_eq!(total.vsize, 2047);
+    assert_eq!(total.weight, 8155);
+    assert_eq!(total.vsize, 2039);
 }
 
 #[test]
@@ -395,19 +394,19 @@ fn p2tr_multi_a_leaf_swaps_every_key_and_signature_and_keeps_the_empty_slot() {
     //   + the empty slot, unchanged: 1
     //   + leaf: 104 - 3 × 33 (direct key pushes) + 3 × (3 + 1312) (OP_PUSHDATA2
     //     key pushes) = 3950, plus its 3-byte prefix = 3953
-    //   + control block at depth 1: 33 + 1 = 34
-    //   = 1 + 4846 + 1 + 3953 + 34 = 8835; 164 non-witness + 8835 = 8999 WU.
+    //   + control block at depth zero: 1 + 1 = 2
+    //   = 1 + 4846 + 1 + 3953 + 2 = 8803; 164 non-witness + 8803 = 8967 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2trScriptPathMultiKey,
-            8999
+            8967
         )]
     );
-    // 601 (Oracle) - 271 + 8835 = 9165 WU, vsize ceil(9165 / 4) = 2292.
+    // 601 (Oracle) - 271 + 8803 = 9133 WU, vsize ceil(9133 / 4) = 2284.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 9165);
-    assert_eq!(total.vsize, 2292);
+    assert_eq!(total.weight, 9133);
+    assert_eq!(total.vsize, 2284);
 }
 
 #[test]
@@ -473,28 +472,28 @@ fn p2tr_multi_a_leaf_pushes_each_pq_key_with_the_shortest_push() {
     let tx = load_fixture("p2tr-multi-a");
 
     // Same Fixture as above: 164 WU non-witness, item count 1, empty slot 1,
-    // control block at depth 1 = 34. The 104-byte leaf has three 33-byte key
+    // control block at depth zero = 2. The 104-byte leaf has three 33-byte key
     // pushes, so 5 other bytes; its length prefix comes from its new length.
     // SLH-DSA-128s: 32-byte keys keep their direct push, leaf 104 (+1 = 105).
     //   Signatures 2 x (3 + 7856) = 15718.
-    //   1 + 15718 + 1 + 105 + 34 = 15859; 164 + 15859 = 16023 WU.
+    //   1 + 15718 + 1 + 105 + 2 = 15827; 164 + 15827 = 15991 WU.
     // Falcon-512: leaf 5 + 3 x (3 + 897) = 2705, now past 252 (+3 = 2708).
     //   Signatures 2 x (3 + 666) = 1338.
-    //   1 + 1338 + 1 + 2708 + 34 = 4082; 164 + 4082 = 4246 WU.
+    //   1 + 1338 + 1 + 2708 + 2 = 4050; 164 + 4050 = 4214 WU.
     // ML-DSA-65: leaf 5 + 3 x (3 + 1952) = 5870 (+3 = 5873).
     //   Signatures 2 x 3312 = 6624.
-    //   1 + 6624 + 1 + 5873 + 34 = 12533; 164 + 12533 = 12697 WU.
+    //   1 + 6624 + 1 + 5873 + 2 = 12501; 164 + 12501 = 12665 WU.
     // ML-DSA-87: leaf 5 + 3 x (3 + 2592) = 7790 (+3 = 7793).
     //   Signatures 2 x 4630 = 9260.
-    //   1 + 9260 + 1 + 7793 + 34 = 17089; 164 + 17089 = 17253 WU.
+    //   1 + 9260 + 1 + 7793 + 2 = 17057; 164 + 17057 = 17221 WU.
     // SLH-DSA-128f: leaf 105. Signatures 2 x (3 + 17088) = 34182.
-    //   1 + 34182 + 1 + 105 + 34 = 34323; 164 + 34323 = 34487 WU.
+    //   1 + 34182 + 1 + 105 + 2 = 34291; 164 + 34291 = 34455 WU.
     let cases = [
-        (ParameterSet::SlhDsa128s, 16023),
-        (ParameterSet::Falcon512, 4246),
-        (ParameterSet::MlDsa65, 12697),
-        (ParameterSet::MlDsa87, 17253),
-        (ParameterSet::SlhDsa128f, 34487),
+        (ParameterSet::SlhDsa128s, 15991),
+        (ParameterSet::Falcon512, 4214),
+        (ParameterSet::MlDsa65, 12665),
+        (ParameterSet::MlDsa87, 17221),
+        (ParameterSet::SlhDsa128f, 34455),
     ];
     for (parameter_set, expected) in cases {
         let migration = migrate(&tx, parameter_set.sizes(), &parameter_set.assumptions())
@@ -527,10 +526,9 @@ fn control_block(path_hashes: usize) -> Vec<u8> {
 }
 
 #[test]
-fn p2tr_depth_zero_leaf_migrates_to_a_depth_one_p2mr_control_block() {
-    // BIP 360 0.12.0 (2026-06-18) makes a depth-zero P2MR script tree
-    // anyone-can-spend, so the cheapest valid spend is depth 1: the
-    // leaf-version byte plus one 32-byte sibling hash.
+fn p2tr_depth_zero_leaf_stays_at_depth_zero_with_a_one_byte_control_block() {
+    // BIP 360 0.13.0 (2026-12-04) executes a depth-zero leaf like any other,
+    // so the migrated control block is the leaf-version byte alone.
     let signature = [1u8; 64];
     let leaf = single_key_leaf();
     let control_block = control_block(0);
@@ -544,13 +542,13 @@ fn p2tr_depth_zero_leaf_migrates_to_a_depth_one_p2mr_control_block() {
     .expect("valid transaction");
 
     // Signature 2423, leaf 1319, item count 1 (as the fixture at ML-DSA-44).
-    // Control block: 1 + 32 = 33 bytes (+1 prefix = 34), not 1.
-    // 1 + 2423 + 1319 + 34 = 3777; 164 + 3777 = 3941 WU.
+    // Control block: 1 byte (+1 prefix = 2).
+    // 1 + 2423 + 1319 + 2 = 3745; 164 + 3745 = 3909 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2trScriptPathSingleKey,
-            3941
+            3909
         )]
     );
 }
@@ -746,25 +744,25 @@ fn p2tr_single_key_leaf_with_an_empty_signature_is_mapped_because_its_key_grows(
     // Today's witness: 1 + 1 (empty) + 38 + 34 = 74.
     // ML-DSA-44: item count 1 + empty item 1
     //   + leaf: 37 - 33 + 1315 = 1319, plus its 3-byte prefix = 1322
-    //   + control block at depth 1: 34
-    //   = 1358; 164 + 1358 = 1522 WU.
+    //   + control block at depth zero: 1 + 1 = 2
+    //   = 1326; 164 + 1326 = 1490 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2trScriptPathSingleKey,
-            1522
+            1490
         )]
     );
     // Migrated transaction: stripped = version 4 + input count 1 + input 41
     // + output count 1 + output 9 + locktime 4 = 60; total = 60 + marker and
-    // flag 2 + witness 1358 = 1420. Weight 3 x 60 + 1420 = 1600, vsize 400.
+    // flag 2 + witness 1326 = 1388. Weight 3 x 60 + 1388 = 1568, vsize 392.
     // No PQ signature, so (b) and (c) equal today and pqdata is empty.
     assert_eq!(
         regime_weights(&tx),
         vec![
-            Some((1600, 400, 0)),
-            Some((1600, 400, 0)),
-            Some((1600, 400, 0))
+            Some((1568, 392, 0)),
+            Some((1568, 392, 0)),
+            Some((1568, 392, 0))
         ]
     );
 }
@@ -2210,8 +2208,13 @@ fn p2tr_single_key_leaf_inputs_state_that_outputs_commit_to_the_merkle_root_with
     ));
     assert!(mentions(
         assumptions,
-        &["depth-zero", "anyone-can-spend", "BIP 360 0.12.0"]
+        &[
+            "single-leaf tree stays at depth zero",
+            "BIP 360 0.13.0",
+            "policy may discourage"
+        ]
     ));
+    assert!(!mentions(assumptions, &["anyone-can-spend"]));
     assert!(!mentions(assumptions, &["OP_CHECKMULTISIG"]));
 }
 
@@ -2864,17 +2867,17 @@ fn multisig_spend_counts_every_pq_signature_under_each_regime() {
 
 #[test]
 fn multi_a_spend_counts_only_the_signatures_present_under_each_regime() {
-    // p2tr-multi-a Fixture at ML-DSA-44: migrated weight 9,165 today, two
+    // p2tr-multi-a Fixture at ML-DSA-44: migrated weight 9,133 today, two
     // signatures (the empty slot counts 0), 4,840 bytes.
-    // (b) 9,165 - 4,840 + ceil(4 x 4,840 / 6) = 9,165 - 4,840 + 3,227 = 7,552.
-    // (c) 9,165 - 2 x 2,423 = 4,319; the item count goes 5 -> 3. pqdata
+    // (b) 9,133 - 4,840 + ceil(4 x 4,840 / 6) = 9,133 - 4,840 + 3,227 = 7,520.
+    // (c) 9,133 - 2 x 2,423 = 4,287; the item count goes 5 -> 3. pqdata
     // 2 x 2,423 = 4,846.
     assert_eq!(
         regime_weights(&load_fixture("p2tr-multi-a")),
         vec![
-            Some((9165, 2292, 0)),
-            Some((7552, 1888, 0)),
-            Some((4319, 1080, 4846)),
+            Some((9133, 2284, 0)),
+            Some((7520, 1880, 0)),
+            Some((4287, 1072, 4846)),
         ]
     );
 }

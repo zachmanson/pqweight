@@ -262,12 +262,9 @@ def migrate_leaf(witness: list[bytes], sig: bytes, pk: bytes, multi_key: bool) -
 
     if (len(control_block) - 33) % 32 != 0:
         raise ValueError(f"control block of {len(control_block)} bytes")
-    # The internal key is dropped. BIP 360 0.12.0 makes a depth-zero P2MR tree
-    # anyone-can-spend, so a depth-zero leaf gains one 32-byte sibling hash.
-    merkle_path = control_block[33:]
-    if len(merkle_path) == 0:
-        merkle_path = bytes(32)
-    new_control_block = control_block[:1] + merkle_path
+    # The internal key is dropped; the Merkle path stays, empty for a single-leaf tree
+    # (BIP 360 0.13.0 executes a depth-zero leaf like any other).
+    new_control_block = control_block[:1] + control_block[33:]
     return new_stack + [new_leaf, new_control_block]
 
 

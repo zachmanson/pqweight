@@ -286,6 +286,22 @@ cargo run --release --example prevout-check -- blocks.txt prevouts.jsonl
 
 The 10 coinbase inputs spend no output and were skipped. **0 mismatches**, so nothing was fixed or allow-listed. All 19 Unmapped inputs spend P2TR outputs, and each one's leaf and control block parse and commit to the output key, so they really are script-path spends that no template maps. Only P2TR key-path spends are type only: they reveal a signature and nothing the output commits to. This sample has no pay-to-anchor spends. Like the Second calculation, this is never an Oracle.
 
+## BIP 360 0.13.0: depth-zero leaves stay at depth zero (2026-12-25)
+
+New-key-types ticket 01 (`.scratch/new-key-types/issues/01-depth-zero-leaves.md`). BIP 360 0.13.0 (2026-12-04) executes a depth-zero leaf like any other, so a single-leaf spend now migrates to a 1-byte control block instead of 33, 32 WU less per such input. See `2026-09-sample.md` and ADR 0002 for the rule. The sections above are from before this change and stay as they were.
+
+Same ten blocks, refetched by the hashes above, `pqweight aggregate --json --blocks` at `c489d75` (before) and with the change (after). **4,374 of the 4,405** P2TR script-path single-key inputs and **5 of the 115** multi-key ones are depth zero, all in fully mapped transactions, so Added weight and fully mapped migrated weight both fall by exactly 4,379 × 32 = 140,128 WU, at all six parameter sets and, for migrated weight, under every Pricing regime. No input changed Baseline spend type or Unmapped reason.
+
+| Parameter set | Added weight before | Added weight after | Fully mapped ratio before | Fully mapped ratio after | Exposed in output share before | Exposed in output share after |
+|---|---|---|---|---|---|---|
+| ML-DSA-44 | 261,484,342 | 261,344,214 | 8.10× (298,295,564 / 36,808,946) | 8.10× (298,155,436 / 36,808,946) | 15.70% | 15.66% |
+| Falcon-512 | 105,194,725 | 105,054,597 | 3.86× (142,005,947) | 3.85× (141,865,819) | 15.90% | 15.79% |
+| SLH-DSA-128s | 557,502,848 | 557,362,720 | 16.15× (594,314,070) | 16.14× (594,173,942) | 15.72% | 15.70% |
+
+The P2TR script-path single-key inputs grow 5.21× at ML-DSA-44 (3,777,859 to 19,679,822 WU) instead of 5.25×. Pricing regimes at ML-DSA-44, after: (a) 298,155,436, (b) 240,301,334, (c) 124,297,917 WU with 173,857,519 pqdata bytes; blocks needed 74.5 / 60.1 / 31.1, against 74.6 / 60.1 / 31.1 before.
+
+**No conclusion in this report changes.** The headline ratio moves by less than 0.1%. The Second calculation, with the same rule, finds 0 mismatches on this sample and the Fixtures for all nine signers.
+
 ## Assumptions
 
 Same as the September report's Assumptions section, including the P2TR leaf recognition rule added there by ticket 09 (in a P2TR script-path leaf, every 32-byte push directly before `CHECKSIG`, `CHECKSIGVERIFY` or `CHECKSIGADD` is a public key and every 64 or 65-byte stack item is a signature; all other bytes are carried unchanged), plus the census script's own heuristics:

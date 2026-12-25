@@ -456,7 +456,7 @@ fn migrate_command_names_a_p2tr_single_key_leaf_input_and_states_its_output_assu
     // p2tr_single_key_leaf_is_migrated_with_the_pq_key_in_the_leaf_and_no_internal_key.
     let line = input_line(&text, 0);
     assert!(line.contains("P2TR script-path single-key"), "{text}");
-    assert!(line.contains("-> 3,941 WU"), "{text}");
+    assert!(line.contains("-> 3,909 WU"), "{text}");
     assert!(text.contains("Merkle root directly"), "{text}");
 }
 
@@ -472,7 +472,7 @@ fn migrate_command_names_a_p2tr_multi_key_leaf_input_and_states_how_its_leaf_is_
     // p2tr_multi_a_leaf_swaps_every_key_and_signature_and_keeps_the_empty_slot.
     let line = input_line(&text, 0);
     assert!(line.contains("P2TR script-path multi-key"), "{text}");
-    assert!(line.contains("-> 8,999 WU"), "{text}");
+    assert!(line.contains("-> 8,967 WU"), "{text}");
     assert!(
         text.contains("every 32-byte push directly before CHECKSIG, CHECKSIGVERIFY or CHECKSIGADD is a public key"),
         "{text}"

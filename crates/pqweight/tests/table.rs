@@ -35,7 +35,7 @@ fn today_counts_every_witness_byte_at_one_weight_unit() {
     // (outpoint 36 + scriptSig length 1 + sequence 4) + output count 1 +
     // output (8 + 1 + 34) + locktime 4 = 94 bytes, 376 WU. Marker and flag 2.
     // Witness: item count 1, sig 3 + 2,420, leaf 3 + (3 + 1,312 + 1), control
-    // block 1 + 33 = 3,777 bytes (the doc's worked check).
+    // block 1 + 33 = 3,777 bytes.
     // Weight 376 + 2 + 3,777 = 4,155; vsize 1,039 (4,155 / 4 rounded up);
     // fee 10 sat/vB × 1,039 = 10,390; 4,000,000 / 4,155 = 962 per block.
     let today = row(1, 1, "ML-DSA-44").cost(PricingRegime::Today);

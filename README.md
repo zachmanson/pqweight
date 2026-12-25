@@ -178,7 +178,7 @@ With `--blocks`, each block is verified before it counts: it must parse with no 
 
 `pqweight split-blocks blocks.txt > sample.txt` verifies the same way and prints one transaction hex per line, for tools that take transactions (`aggregate` without `--blocks`, `migrate --json-lines` and the Python scripts). Each block's hash goes to stderr, and a block that fails stops the command.
 
-Output (from a small four-transaction file):
+Output (from a file with the `p2wpkh`, `p2tr-keypath`, `p2wsh-multisig` and `p2tr-scriptpath` Fixtures, at `--fee-rate 5`):
 
 ```
 transactions parsed: 4
@@ -186,32 +186,32 @@ fully mapped: 4
 partially mapped: 0
 unmapped inputs: 0
 parse errors: 0
-baseline weight: 1879
-baseline vsize: 471
-migrated weight: 21374
-migrated vsize: 5346
-baseline fee: 2355 sat
-migrated fee: 26730 sat
+baseline weight: 1880
+baseline vsize: 472
+migrated weight: 21342
+migrated vsize: 5338
+baseline fee: 2360 sat
+migrated fee: 26690 sat
 partially mapped baseline weight: 0 (0.0% of baseline)
 by pricing regime (fully mapped transactions only)
   regime                       WU  vsize  fee sat  pqdata bytes  blocks
-  (a) today                21,374  5,346   26,730             0     0.0
-  (b) 1:6 signature bytes  17,343  4,337   21,685             0     0.0
-  (c) pqdata area           9,259  2,316        -        12,115     0.0
+  (a) today                21,342  5,338   26,690             0     0.0
+  (b) 1:6 signature bytes  17,311  4,329   21,645             0     0.0
+  (c) pqdata area           9,227  2,308        -        12,115     0.0
 (b) weighs each PQ signature byte at 4/6 WU (ajtowns' 1:6 example); (c) moves PQ signatures to a separate 10,000,000-byte pqdata area outside the 4,000,000 WU limit (ajtowns' sizing), which no proposal prices. Neither is a proposal. blocks = max(WU / 4,000,000, pqdata bytes / 10,000,000)
 by spend type (WU columns are Input weight; added = post-quantum - today)
   spend type                   inputs  % inputs  today WU  % today  post-quantum WU  added WU  % added
 mapped
-  P2WSH multisig 2-of-3             1     25.0%       416    34.2%            8,963     8,547    43.8%
-  P2TR key-path                     1     25.0%       230    18.9%            3,903     3,673    18.8%
-  P2TR script-path single-key       1     25.0%       299    24.6%            3,941     3,642    18.7%
-  P2WPKH                            1     25.0%       270    22.2%            3,903     3,633    18.6%
+  P2WSH multisig 2-of-3             1     25.0%       416    34.2%            8,963     8,547    43.9%
+  P2TR key-path                     1     25.0%       230    18.9%            3,903     3,673    18.9%
+  P2WPKH                            1     25.0%       271    22.3%            3,903     3,632    18.7%
+  P2TR script-path single-key       1     25.0%       299    24.6%            3,909     3,610    18.5%
 unmapped
   (none)
 by key exposure (mapped = inputs with a template; WU columns before "unmapped" are theirs)
   key exposure        mapped  today WU  post-quantum WU  added WU  % added  unmapped  unmapped WU
-  Exposed in output        2       529            7,844     7,315    37.5%         0            0
-  Hashed until spend       2       686           12,866    12,180    62.5%         0            0
+  Exposed in output        2       529            7,812     7,283    37.4%         0            0
+  Hashed until spend       2       687           12,866    12,179    62.6%         0            0
   No key                   0         0                0         0     0.0%         0            0
   Undetermined             0         0                0         0     0.0%         0            0
 ```

@@ -93,7 +93,7 @@ Today: witness `[stack items…, leaf, control block]`, no annex. The leaf has e
 - scriptSig: unchanged (empty).
 - Stack items: an item of 64 or 65 bytes becomes `SIG`. There is at most one. Every other item is unchanged. With none (an empty signature, as in `<key> OP_CHECKSIG OP_NOTIF … OP_ENDIF`), no `SIG` is written, but the leaf's key still becomes `PK`: the key grows whether or not this spend signs with it.
 - Leaf: the 32-byte push right before the one check op becomes a push of `PK`. Every other op and push is unchanged, including other 32-byte pushes.
-- Control block: `33 + 32k` bytes becomes `1 + 32k` bytes for k ≥ 1 (the leaf-version byte plus the unchanged k-level Merkle path; the 32-byte internal key is dropped). At k = 0 it becomes 33 bytes: the leaf-version byte plus one 32-byte sibling hash. BIP 360 0.12.0 (2026-06-18) makes a depth-zero P2MR script tree anyone-can-spend, so depth 1 is the cheapest valid spend. That costs 32 WU per such input.
+- Control block: `33 + 32k` bytes becomes `1 + 32k` bytes: the leaf-version byte plus the unchanged k-level Merkle path. The 32-byte internal key is dropped. A single-leaf tree (k = 0) stays at depth zero, with a 1-byte control block: BIP 360 0.13.0 (2026-12-04) executes a depth-zero leaf like any other. It also says wallet policy may discourage creating such outputs and relay policy may discourage spending them, which this template doesn't model.
 - Witness: `[stack items', leaf', control block']`.
 
 ### P2TR script-path multi-key
@@ -108,7 +108,7 @@ Today: as single-key, but the leaf has two or more signature checks (`OP_CHECKSI
 
 Which signature belongs to which key doesn't matter: the size depends only on how many there are.
 
-Worked example, the `p2tr-multi-a` Fixture at ML-DSA-44: `multi_a(2,A,B,C)` signed by 2 of the 3 keys, witness `[<64>, <64>, <empty>, leaf, control block]`. The leaf is `20 <A> ac 20 <B> ba 20 <C> ba 52 9c`, 104 bytes. The control block is 33 bytes (k = 0). leaf' = 104 − 3 × 33 + 3 × (3 + 1,312) = 3,950. control block' = 1 + 32 = 33 (depth 1). Witness = 1 + 2 × (3 + 2,420) + 1 + (3 + 3,950) + (1 + 33) = 8,835. Template weight = 4 × 41 + 8,835 = 8,999.
+Worked example, the `p2tr-multi-a` Fixture at ML-DSA-44: `multi_a(2,A,B,C)` signed by 2 of the 3 keys, witness `[<64>, <64>, <empty>, leaf, control block]`. The leaf is `20 <A> ac 20 <B> ba 20 <C> ba 52 9c`, 104 bytes. The control block is 33 bytes (k = 0). leaf' = 104 − 3 × 33 + 3 × (3 + 1,312) = 3,950. control block' = 1. Witness = 1 + 2 × (3 + 2,420) + 1 + (3 + 3,950) + (1 + 1) = 8,803. Template weight = 4 × 41 + 8,803 = 8,967.
 
 ### P2WSH contract
 
@@ -136,7 +136,7 @@ Today: witness `[stack items…, script]`.
 Two figures from the tickets, re-derived from the rules above.
 
 - **P2WSH multisig 2-of-3, ML-DSA-44** (Fixture `p2wsh-multisig`, empty scriptSig, so 41 non-witness bytes): `script'` = 1 + 3 × (3 + 1,312) + 1 + 1 = 3,948 bytes, a 3-byte prefix. Witness = 1 (count) + 1 (empty dummy, length 0) + 2 × (3 + 2,420) + (3 + 3,948) = 8,799. Template weight = 4 × 41 + 8,799 = 8,963.
-- **P2TR script-path single-key, ML-DSA-44** (Fixture `p2tr-scriptpath`, leaf `20<key>ac`, control block 33 bytes, so k = 0): leaf' = 3 + 1,312 + 1 = 1,316. control block' = 1 + 32 = 33 (depth 1). Witness = 1 + (3 + 2,420) + (3 + 1,316) + (1 + 33) = 3,777.
+- **P2TR script-path single-key, ML-DSA-44** (Fixture `p2tr-scriptpath`, leaf `20<key>ac`, control block 33 bytes, so k = 0): leaf' = 3 + 1,312 + 1 = 1,316. control block' = 1. Witness = 1 + (3 + 2,420) + (3 + 1,316) + (1 + 1) = 3,745.
 
 ## Transaction shape
 
@@ -161,7 +161,7 @@ All sizes in bytes. Compact sizes and pushes follow "Encoding rules".
 - **Overhead**: version 4, input count 1, output count 1, locktime 4 (non-witness); segwit marker and flag 2 (witness).
 - **Output**: value 8, script length 1, 34-byte scriptPubKey (P2MR `OP_2 <32>`, the same size as P2TR). 43, non-witness.
 - **Input**, non-witness: outpoint 36, scriptSig length 1 (empty scriptSig), sequence 4. 41.
-- **PQ input witness**, a depth-1 P2MR leaf spend: `[SIG, leaf, control block]`, where leaf = push(`KEY`) + `OP_CHECKSIG` and the control block is 33 (control byte plus one 32-byte sibling hash; see "P2TR script-path single-key" for why not depth 0). Witness = 1 (item count) + compact(`SIG`) + `SIG` + compact(leaf) + leaf + 1 + 33.
+- **PQ input witness**, a depth-1 P2MR leaf spend: `[SIG, leaf, control block]`, where leaf = push(`KEY`) + `OP_CHECKSIG` and the control block is 33 (control byte plus one 32-byte sibling hash). Depth 1 because a realistic output has a second, fallback leaf; a single-leaf output is valid and spends 32 WU cheaper. Witness = 1 (item count) + compact(`SIG`) + `SIG` + compact(leaf) + leaf + 1 + 33.
 - **Baseline**: the same shape with every input a P2TR key-path spend today, witness `[<64>]` = 1 + 1 + 64 = 66. At 1-in/1-out that is 4 × (10 + 41 + 43) + 2 + 66 = 376 + 2 + 66 = 444 WU: the `p2tr-keypath` Fixture's Oracle 396 WU plus 4 × 12 for a 34-byte output instead of its 22-byte one.
 
 Non-witness weight N = 4 × (10 + 41 × inputs + 43 × outputs). Witness W = 2 + inputs × PQ input witness. `S` = inputs × `SIG`, the signature bytes. `P` = inputs × (compact(`SIG`) + `SIG`), the signature items.
