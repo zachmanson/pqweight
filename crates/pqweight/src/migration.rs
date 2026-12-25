@@ -380,7 +380,7 @@ const P2SH_MULTISIG_ASSUMPTION: &str =
 
 /// Assumption stated when any input is a P2TR script-path single-key or
 /// multi-key spend (ticket 05, decision 1; depth-zero rule from new-key-types ticket 01).
-const P2TR_SCRIPT_PATH_ASSUMPTION: &str = "migrated script-path outputs commit to the script tree's Merkle root directly (no internal key, no key path, as in BIP-360); the control block is the leaf-version byte plus the Merkle path, and a single-leaf tree stays at depth zero, which BIP 360 0.13.0 executes like any other leaf but says policy may discourage";
+const P2TR_SCRIPT_PATH_ASSUMPTION: &str = "migrated script-path outputs commit to the script tree's Merkle root directly (no internal key, no key path, as in BIP-360); the control block is the leaf-version byte plus the Merkle path, and a single-leaf tree stays at depth zero (BIP 360 0.13.0 executes its leaf normally, but says policy may discourage such spends)";
 
 /// Assumption stated when any input is a P2TR script-path single-key or
 /// multi-key spend (ticket 09, decision 10): how the template reads a leaf.
