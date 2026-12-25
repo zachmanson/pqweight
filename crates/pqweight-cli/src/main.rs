@@ -1723,7 +1723,7 @@ fn unmapped_notes(reasons: &[UnmappedReason]) -> Vec<String> {
 fn unmapped_note(reason: UnmappedReason) -> Option<&'static str> {
     match reason {
         UnmappedReason::P2pk => Some(
-            "the output holds the raw ECDSA public key, so there's no hash to swap for a PQ key. \
+            "no template covers it, because neither mainnet Coverage sample has one. \
              Before a soft fork disables ECDSA the spend is unchanged (nothing added); after it, \
              the coin can't be spent without a rescue mechanism nobody has specified. \
              `pqweight move-cost` measures moving these coins to PQ outputs first.",

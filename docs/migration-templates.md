@@ -25,7 +25,7 @@ Below, `SIG` is a PQ signature and `PK` a PQ public key: that many bytes, conten
 ## Encoding rules
 
 - **Witness**: a compact-size item count, then each item as a compact-size length and its bytes. Compact size is 1 byte below 253, 3 bytes (`fd` + 2) up to 65,535, 5 bytes (`fe` + 4) above.
-- **Push inside a script** (the shortest push): 1 to 75 bytes is one opcode byte; up to 255 is `OP_PUSHDATA1` + 1 length byte; up to 65,535 is `OP_PUSHDATA2` + 2 length bytes. So a `PK` push is `20 <32>` at SLH-DSA-128s and -128f and `4d <2-byte length> <PK>` at ML-DSA and Falcon-512. Every `SIG` is 253 to 65,535 bytes, so its witness length prefix is always 3 bytes.
+- **Push inside a script** (the shortest push): 1 to 75 bytes is one opcode byte; up to 255 is `OP_PUSHDATA1` + 1 length byte; up to 65,535 is `OP_PUSHDATA2` + 2 length bytes. So a `PK` push is `20 <32>` at SLH-DSA-128s and -128f and `4d <2-byte length> <PK>` at ML-DSA and Falcon-512. Every `SIG` in "Sizes" is 253 to 65,535 bytes, so its witness length prefix is 3 bytes; a user-supplied `SIG` below 253 bytes has a 1-byte prefix.
 - **A script that grows** (multisig, contract, single-key or multi-key leaf) is rebuilt in full first; its length prefix, as a witness item, comes from its new length.
 - **Only the listed bytes change.** Outpoint, sequence, outputs, version and locktime are unchanged.
 

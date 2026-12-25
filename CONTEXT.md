@@ -99,6 +99,10 @@ _Avoid_: Parameter set (for SHRINCS rows), scheme
 The kind of spend a real input performs today, such as P2WPKH, P2TR key-path, P2TR script-path single-key, P2TR script-path multi-key or P2WSH contract. Each Migration template covers exactly one.
 _Avoid_: Script type, address type
 
+**Wallet spend**:
+An input whose Baseline spend type is P2WPKH, P2SH-P2WPKH, P2PKH or P2TR key-path: one signature by one key, with no script of its own. The four have identical Migration templates, a depth-one leaf spend of a P2MR output (BIP 360). Multisig and script-path inputs are not Wallet spends, whoever makes them.
+_Avoid_: Single-sig, key spend
+
 **Single-key leaf**:
 A tapscript leaf (version `0xc0`) whose only signature check is one 32-byte key pushed right before `OP_CHECKSIG`, `OP_CHECKSIGVERIFY` or `OP_CHECKSIGADD`, spent with at most one 64 or 65-byte stack item (none when the check is given an empty signature). Every other op and data push, such as an inscription envelope, is carried unchanged by its Migration template.
 _Avoid_: inscription leaf, pk leaf

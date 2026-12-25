@@ -511,7 +511,11 @@ fn migrate_and_aggregate_explain_why_a_p2pk_spend_is_unmapped() {
     for text in [migrate, aggregate] {
         assert!(text.contains("\nnotes\n"), "{text}");
         assert!(text.contains("  - P2PK is unmapped:"), "{text}");
-        assert!(text.contains("no hash to swap"), "{text}");
+        assert!(
+            text.contains("neither mainnet Coverage sample has one"),
+            "{text}"
+        );
+        assert!(!text.contains("hash to swap"), "{text}");
         assert!(text.contains("pqweight move-cost"), "{text}");
     }
 }
@@ -1710,7 +1714,7 @@ fn bare_hex_with_no_mapped_input_explains_why_and_prints_no_added_weight() {
         "{text}"
     );
     assert!(
-        text.contains("P2PK is unmapped: the output holds the raw ECDSA public key"),
+        text.contains("P2PK is unmapped: no template covers it"),
         "{text}"
     );
     assert!(!text.contains("added weight"), "nothing is mapped:\n{text}");
