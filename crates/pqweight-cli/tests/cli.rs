@@ -2416,7 +2416,7 @@ fn migrate_with_a_shrincs_scheme_gives_the_weights_of_its_sizes() {
 
 const SHRINCS_SOURCE_ASSUMPTION: &str = "SHRINCS sizes are from the draft BIP SHRINCS/shrincs-bip at commit aba7b30 (2026-12-13); the draft may change";
 const SHRINCS_LEAF_ASSUMPTION: &str = "every SHRINCS public key is pushed as flag || pubkey (49 bytes) and every SHRINCS signature carries 1 hash_type byte at its end, in every template; both bytes come from the leaf version 0xC2 draft pqc-workgroup/CHECKSIGMUX at commit ae38afd (2026-12-14), not from SHRINCS, and no document assigns SHRINCS a flag value yet";
-const SHRINCS_STATEFUL_ASSUMPTION: &str = "every key makes its k-th signature (k = {k}), and a stateful SHRINCS signature grows 16 bytes per earlier signature; every key can make at least {k + 1} signatures, because its last one is 16 bytes shorter than that";
+const SHRINCS_STATEFUL_ASSUMPTION: &str = "every key makes its k-th signature (k = {k}), and a stateful SHRINCS signature grows 16 bytes per earlier signature; this assumes an unbalanced tree that can make at least {min_signatures} signatures, because a key's last signature is the same size as the one before it";
 
 #[test]
 fn migrate_with_a_shrincs_scheme_states_where_its_sizes_come_from() {
@@ -2443,7 +2443,7 @@ fn migrate_with_a_shrincs_scheme_states_where_its_sizes_come_from() {
         let stateful = k.map(|k| {
             SHRINCS_STATEFUL_ASSUMPTION
                 .replace("{k}", &k.to_string())
-                .replace("{k + 1}", &(k + 1).to_string())
+                .replace("{min_signatures}", &(k + 1).to_string())
         });
         let mut expected = vec![SHRINCS_SOURCE_ASSUMPTION, SHRINCS_LEAF_ASSUMPTION];
         expected.extend(stateful.as_deref());

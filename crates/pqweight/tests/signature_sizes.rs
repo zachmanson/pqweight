@@ -21,7 +21,8 @@ use slh_dsa::{Sha2_128f, Sha2_128s};
 
 const MESSAGE: &[u8] = b"pqweight size check";
 
-/// The sizes of a signature and public key as their library serializes them.
+/// **Signature sizes** of a signature and public key that go on-chain as their
+/// library serializes them.
 fn measured(signature: &[u8], public_key: &[u8]) -> SignatureSizes {
     SignatureSizes {
         signature: signature.len() as u64,
@@ -191,13 +192,13 @@ fn shrincs_sizes_on_chain(earlier_signatures: Option<u64>) -> SignatureSizes {
         &keys.public
     ));
 
-    // The hash_type byte after the signature and the flag byte before the key
-    // come from the leaf version 0xC2 draft, not from SHRINCS. The library
-    // knows neither, so they are assumed here, not checked.
-    let library = measured(signature.as_bytes(), &keys.public);
+    // Both bytes come from the leaf version 0xC2 draft, not from SHRINCS. The
+    // library knows neither, so they are assumed here, not checked.
+    let hash_type = 1;
+    let flag = 1;
     SignatureSizes {
-        signature: library.signature + 1,
-        public_key: library.public_key + 1,
+        signature: signature.as_bytes().len() as u64 + hash_type,
+        public_key: keys.public.len() as u64 + flag,
     }
 }
 

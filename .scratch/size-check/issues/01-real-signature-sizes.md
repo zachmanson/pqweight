@@ -70,3 +70,5 @@ Times from an empty target directory on a 12-core Windows machine, one run each,
 The profile alone adds 62 s to a clean build, more than running the two slow signers separately costs. A rebuild after touching the library takes about 6 s either way. So the root `Cargo.toml` is unchanged, SLH-DSA-128s and stateless SHRINCS are `#[ignore]`, and CI runs them in their own step: `cargo test -p pqweight --test signature_sizes -- --ignored`.
 
 One-byte changes tried and reverted: the Falcon-512 key, the stateful SHRINCS formula and the stateless SHRINCS size. Each failed its own signer's test and no other.
+
+Decision 5 was incomplete: "at least k + 1 signatures" only fixes the size for an unbalanced tree. A balanced tree at depth 10 makes 1,024 signatures of 693 bytes each. The code and doc now say "an unbalanced tree that can make at least k + 1 signatures". Footnote 3 of `pqweight table` had the same gap ("the k-th signature sits at depth k") and now names the exception for a key's last signature.

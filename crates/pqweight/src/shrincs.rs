@@ -29,9 +29,9 @@ pub enum Shrincs {
 }
 
 /// `SHRINCS.md`: a stateful signature is leaf height 1 + randomizer 16 + leaf
-/// index 1 (k ≤ 8) + FXMSS `2 + 512 + 16k`, so 532 + 16k. This needs a key that
-/// can make at least k + 1 signatures: the last one an unbalanced tree makes sits
-/// at the same depth as the one before it, so it is 16 bytes shorter.
+/// index 1 (k ≤ 8) + FXMSS `2 + 512 + 16k`, so 532 + 16k. This needs an
+/// unbalanced tree that can make at least k + 1 signatures: the last one it makes
+/// sits at the same depth as the one before it, so it is 16 bytes shorter.
 const fn stateful_size(k: u64) -> u64 {
     1 + 16 + 1 + 2 + 512 + 16 * k
 }
@@ -69,7 +69,7 @@ impl Shrincs {
     /// The stated assumptions that come with this signer's sizes, to pass to
     /// [`migrate`](crate::migrate) alongside [`Shrincs::sizes`]: where the
     /// sizes come from, the bytes the leaf format adds, and for a stateful
-    /// signer which signature it is.
+    /// signer which signature it is and what tree its key needs.
     #[must_use]
     pub fn assumptions(self) -> Vec<String> {
         let mut assumptions = vec![
@@ -78,7 +78,7 @@ impl Shrincs {
         ];
         if let Some(k) = self.k() {
             assumptions.push(format!(
-                "every key makes its k-th signature (k = {k}), and a stateful SHRINCS signature grows 16 bytes per earlier signature; every key can make at least {} signatures, because its last one is 16 bytes shorter than that",
+                "every key makes its k-th signature (k = {k}), and a stateful SHRINCS signature grows 16 bytes per earlier signature; this assumes an unbalanced tree that can make at least {} signatures, because a key's last signature is the same size as the one before it",
                 k + 1
             ));
         }
