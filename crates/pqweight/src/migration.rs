@@ -165,6 +165,15 @@ impl BaselineSpendType {
         matches!(self, Self::PayToAnchor | Self::Coinbase)
     }
 
+    /// Whether this is a single-signature spend of a plain address, which
+    /// migrates to a depth-1 P2MR leaf spend (see [`p2mr_leaf_witness_size`]).
+    fn is_wallet_spend(self) -> bool {
+        matches!(
+            self,
+            Self::P2wpkh | Self::P2shP2wpkh | Self::P2pkh | Self::P2trKeyPath
+        )
+    }
+
     /// Whether this is a P2WSH or P2SH-P2WSH spend of a **Contract script**.
     #[must_use]
     pub fn is_contract(self) -> bool {
@@ -358,11 +367,14 @@ impl Migration {
 pub const RELAY_WEIGHT_LIMIT: u64 = 400_000;
 
 /// Assumptions every migration makes, regardless of Signature sizes.
-const BASE_ASSUMPTIONS: [&str; 3] = [
-    "PQ outputs commit to a hash of the public key, as today's outputs do",
+const BASE_ASSUMPTIONS: [&str; 2] = [
     "the 520-byte stack element limit (witness items and pushes inside a script) and sigop accounting are changed by a soft fork",
     "outputs are unchanged by migration",
 ];
+
+/// Assumption stated when any input is a wallet spend: P2WPKH, P2SH-P2WPKH,
+/// P2PKH or P2TR key-path (new-key-types spec, decision 3).
+const WALLET_SPEND_ASSUMPTION: &str = "P2WPKH, P2SH-P2WPKH, P2PKH and P2TR key-path spends migrate to a P2MR leaf spend (BIP 360): empty scriptSig, witness of the signature, a leaf that pushes the key before OP_CHECKSIG, and a 33-byte control block; the leaf is at depth one because a realistic output has a second, fallback leaf";
 
 /// Assumptions stated when any input is a multisig spend.
 const MULTISIG_ASSUMPTIONS: [&str; 2] = [
@@ -405,6 +417,9 @@ fn assumptions(
             InputResult::Unmapped { .. } => None,
         })
     };
+    if spend_types().any(BaselineSpendType::is_wallet_spend) {
+        assumptions.push(WALLET_SPEND_ASSUMPTION.to_string());
+    }
     let [script_limits, checkmultisig_layout] = MULTISIG_ASSUMPTIONS;
     let is_multisig = spend_types().any(|spend_type| spend_type.threshold().is_some());
     let is_contract = spend_types().any(BaselineSpendType::is_contract);
@@ -560,7 +575,7 @@ fn migrated_signatures(spend_type: BaselineSpendType, input: &ParsedInput<'_>) -
         BaselineSpendType::P2wpkh
         | BaselineSpendType::P2trKeyPath
         | BaselineSpendType::P2shP2wpkh
-        | BaselineSpendType::P2pkh => (1, 2),
+        | BaselineSpendType::P2pkh => (1, 3),
         BaselineSpendType::PayToAnchor | BaselineSpendType::Coinbase => (0, witness.len() as u64),
         BaselineSpendType::P2wshMultisig(threshold)
         | BaselineSpendType::P2shP2wshMultisig(threshold)
@@ -590,13 +605,16 @@ fn is_null_outpoint(input: &ParsedInput<'_>) -> bool {
     txid.iter().all(|&byte| byte == 0) && index == [0xff; 4]
 }
 
-/// The scriptSig a template leaves after migration: empty for the witness-only
-/// templates, unchanged for P2SH-P2WPKH, which still needs a scriptSig that
-/// hashes to its P2SH output, and for a coinbase, which has nothing to migrate.
+/// The scriptSig a template leaves after migration: empty for the wallet spends,
+/// which become spends of a native P2MR output, and the other witness-only
+/// templates; unchanged for the P2SH-P2WSH ones, which still need a scriptSig
+/// that hashes to their P2SH output, and for a coinbase, which has nothing to
+/// migrate.
 fn migrated_script_sig(spend_type: BaselineSpendType, original: &[u8]) -> &[u8] {
     match spend_type {
         BaselineSpendType::P2wpkh
         | BaselineSpendType::P2trKeyPath
+        | BaselineSpendType::P2shP2wpkh
         | BaselineSpendType::P2pkh
         | BaselineSpendType::PayToAnchor
         | BaselineSpendType::P2wshMultisig(_)
@@ -604,8 +622,7 @@ fn migrated_script_sig(spend_type: BaselineSpendType, original: &[u8]) -> &[u8] 
         | BaselineSpendType::P2trScriptPathSingleKey
         | BaselineSpendType::P2trScriptPathMultiKey
         | BaselineSpendType::P2wshContract => &[],
-        BaselineSpendType::P2shP2wpkh
-        | BaselineSpendType::P2shP2wshMultisig(_)
+        BaselineSpendType::P2shP2wshMultisig(_)
         | BaselineSpendType::P2shP2wshContract
         | BaselineSpendType::Coinbase => original,
     }
@@ -625,7 +642,7 @@ fn migrated_witness_size(
         BaselineSpendType::P2wpkh
         | BaselineSpendType::P2trKeyPath
         | BaselineSpendType::P2shP2wpkh
-        | BaselineSpendType::P2pkh => template_witness_size(sizes),
+        | BaselineSpendType::P2pkh => p2mr_leaf_witness_size(sizes),
         BaselineSpendType::PayToAnchor | BaselineSpendType::Coinbase => {
             witness_size(input.witness.as_deref().unwrap_or(&[]))
         }
@@ -1318,12 +1335,15 @@ fn is_p2sh_p2wsh_redeem_script_push(script_sig: &[u8]) -> bool {
     *push_len == 0x22 && hash.len() == 32
 }
 
-/// Bytes of the template witness `[pq_signature, pq_pubkey]`: the item count plus
-/// each item with its compact-size length prefix.
-fn template_witness_size(sizes: SignatureSizes) -> u64 {
-    let signature = sizes.signature;
-    let public_key = sizes.public_key;
-    1 + compact_size_len(signature) + signature + compact_size_len(public_key) + public_key
+/// Bytes of a depth-1 P2MR leaf spend's witness, `[signature, <push key>
+/// OP_CHECKSIG, control block]`: the item count plus each item with its
+/// compact-size length prefix. The control block is the control byte plus one
+/// 32-byte sibling hash. The wallet spends' template and every `table` row.
+pub(crate) fn p2mr_leaf_witness_size(sizes: SignatureSizes) -> u64 {
+    let item = |len: u64| compact_size_len(len) + len;
+    let leaf = push_opcode_len(sizes.public_key) + sizes.public_key + 1;
+    let control_block = 1 + 32;
+    1 + item(sizes.signature) + item(leaf) + item(control_block)
 }
 
 /// Non-witness bytes of an input given its scriptSig: outpoint 36, length prefix

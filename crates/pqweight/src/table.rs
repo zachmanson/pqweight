@@ -4,7 +4,7 @@
 //! Byte layouts are in `docs/migration-templates.md`, "Transaction shape".
 
 use crate::MAX_BLOCK_WEIGHT;
-use crate::migration::{ParameterSet, compact_size_len, push_opcode_len};
+use crate::migration::{ParameterSet, SignatureSizes, compact_size_len, p2mr_leaf_witness_size};
 use crate::shrincs::Shrincs;
 
 /// A **Transaction shape**: a synthetic transaction described only by its
@@ -180,7 +180,11 @@ impl TableRow {
         let today = OVERHEAD_WEIGHT
             + inputs * INPUT_NON_WITNESS_WEIGHT
             + self.shape.outputs * OUTPUT_WEIGHT
-            + inputs * pq_witness_size(self.signer);
+            + inputs
+                * p2mr_leaf_witness_size(SignatureSizes {
+                    signature: self.signer.signature_size,
+                    public_key: self.signer.key_push_size,
+                });
         // The item count stays 1 byte: two items remain per input.
         let signatures = PqSignatures {
             bytes: inputs * self.signer.signature_size,
@@ -209,19 +213,6 @@ impl TableRow {
 /// The signature as a witness item: its compact-size length and its bytes.
 fn signature_item_size(signer: Signer) -> u64 {
     compact_size_len(signer.signature_size) + signer.signature_size
-}
-
-/// A depth-1 P2MR leaf spend's witness, `[sig, <push key> OP_CHECKSIG, cb]`:
-/// item count 1, each item with its compact-size length, a 33-byte control
-/// block (control byte plus one 32-byte sibling hash).
-fn pq_witness_size(signer: Signer) -> u64 {
-    let leaf = push_opcode_len(signer.key_push_size) + signer.key_push_size + 1;
-    let control_block = 33;
-    1 + signature_item_size(signer)
-        + compact_size_len(leaf)
-        + leaf
-        + compact_size_len(control_block)
-        + control_block
 }
 
 fn signers() -> Vec<Signer> {

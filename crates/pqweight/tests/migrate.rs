@@ -8,8 +8,8 @@ mod common;
 
 use common::{decode_hex, der_signature, fixtures_dir};
 use pqweight::{
-    BaselineSpendType, InputResult, MultisigThreshold, ParameterSet, PricingRegime, UnmappedReason,
-    migrate, transaction_weight,
+    BaselineSpendType, InputResult, MultisigThreshold, ParameterSet, PricingRegime, Shrincs,
+    SignatureSizes, UnmappedReason, migrate, transaction_weight,
 };
 use proptest::prelude::*;
 
@@ -359,18 +359,19 @@ fn p2tr_dropped_tag_leaf_is_migrated_alongside_a_key_path_input() {
     //   + control block at depth zero: 1 + 1 = 2
     //   = 3750; 164 + 3750 = 3914 WU.
     // Input 1 is a key-path spend (witness 1 + 65 = 66 bytes), migrated to
-    // [PQ signature, PQ key]: 1 + 2423 + 1315 = 3739; 164 + 3739 = 3903 WU.
+    // [PQ signature, leaf, control block] at depth one, 3777 WU as in the
+    // P2WPKH case; 164 + 3777 = 3941 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![
             Summary::Mapped(BaselineSpendType::P2trScriptPathSingleKey, 3914),
-            Summary::Mapped(BaselineSpendType::P2trKeyPath, 3903),
+            Summary::Mapped(BaselineSpendType::P2trKeyPath, 3941),
         ]
     );
-    // 872 (Oracle) - 140 - 66 + 3750 + 3739 = 8155 WU, vsize ceil(8155 / 4) = 2039.
+    // 872 (Oracle) - 140 - 66 + 3750 + 3777 = 8193 WU, vsize ceil(8193 / 4) = 2049.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 8155);
-    assert_eq!(total.vsize, 2039);
+    assert_eq!(total.weight, 8193);
+    assert_eq!(total.vsize, 2049);
 }
 
 #[test]
@@ -444,8 +445,8 @@ fn mainnet_multi_a_and_checksigverify_chain_leaves_are_migrated_as_multi_key() {
     //   + control block: 1 + 2 x 32 = 65 (+1 = 66)
     //   = 7615; 164 + 7615 = 7779 WU.
     // Inputs 1 and 2 are P2WPKH (witnesses 1 + 73 + 34 = 108 and
-    // 1 + 72 + 34 = 107 bytes), each migrated to 1 + 2423 + 1315 = 3739;
-    // 164 + 3739 = 3903 WU.
+    // 1 + 72 + 34 = 107 bytes), each migrated to a 3777 WU
+    // P2MR leaf spend; 164 + 3777 = 3941 WU.
     let tx = load_fixture("p2tr-checksigverify-chain");
     let migration = migrate(
         &tx,
@@ -457,14 +458,14 @@ fn mainnet_multi_a_and_checksigverify_chain_leaves_are_migrated_as_multi_key() {
         summaries(&migration.inputs),
         vec![
             Summary::Mapped(BaselineSpendType::P2trScriptPathMultiKey, 7779),
-            Summary::Mapped(BaselineSpendType::P2wpkh, 3903),
-            Summary::Mapped(BaselineSpendType::P2wpkh, 3903),
+            Summary::Mapped(BaselineSpendType::P2wpkh, 3941),
+            Summary::Mapped(BaselineSpendType::P2wpkh, 3941),
         ]
     );
-    // 1670 (Oracle) - 365 - 108 - 107 + 7615 + 2 x 3739 = 16183 WU,
-    // vsize ceil(16183 / 4) = 4046.
+    // 1670 (Oracle) - 365 - 108 - 107 + 7615 + 2 x 3777 = 16259 WU,
+    // vsize ceil(16259 / 4) = 4065.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!((total.weight, total.vsize), (16183, 4046));
+    assert_eq!((total.weight, total.vsize), (16259, 4065));
 }
 
 #[test]
@@ -969,7 +970,7 @@ fn p2wsh_contract_with_an_empty_signature_is_mapped_because_its_script_key_grows
     .expect("valid transaction");
 
     // Input 0 is a key-path spend (witness 1 + 65 = 66 bytes), migrated to
-    // 1 + 2423 + 1315 = 3739; 164 + 3739 = 3903 WU.
+    // a 3777 WU P2MR leaf spend; 164 + 3777 = 3941 WU.
     // Input 1 is a Lightning anchor swept with an empty signature: [empty,
     // 40-byte script `21 <key> ac 73 64 60 b2 68`] = 1 + 1 + 41 = 43 bytes.
     // ML-DSA-44: item count 1 + empty 1 + script 40 - 34 + 1315 = 1321 (+3
@@ -977,14 +978,14 @@ fn p2wsh_contract_with_an_empty_signature_is_mapped_because_its_script_key_grows
     assert_eq!(
         summaries(&migration.inputs),
         vec![
-            Summary::Mapped(BaselineSpendType::P2trKeyPath, 3903),
+            Summary::Mapped(BaselineSpendType::P2trKeyPath, 3941),
             Summary::Mapped(BaselineSpendType::P2wshContract, 1490),
         ]
     );
-    // 651 (Oracle) - 66 - 43 + 3739 + 1326 = 5607 WU, vsize ceil(5607 / 4) = 1402.
+    // 651 (Oracle) - 66 - 43 + 3777 + 1326 = 5645 WU, vsize ceil(5645 / 4) = 1412.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 5607);
-    assert_eq!(total.vsize, 1402);
+    assert_eq!(total.weight, 5645);
+    assert_eq!(total.vsize, 1412);
 }
 
 #[test]
@@ -1601,7 +1602,7 @@ fn p2sh_p2wpkh_signature_must_have_consistent_der_lengths() {
 }
 
 #[test]
-fn p2sh_p2wpkh_input_is_migrated_keeping_the_redeem_script_scriptsig() {
+fn p2sh_p2wpkh_input_loses_its_redeem_script_scriptsig_because_p2mr_is_native() {
     let tx = load_fixture("p2sh-p2wpkh");
 
     let migration = migrate(
@@ -1611,16 +1612,19 @@ fn p2sh_p2wpkh_input_is_migrated_keeping_the_redeem_script_scriptsig() {
     )
     .expect("valid transaction");
 
-    // ML-DSA-44 witness: 3739 WU, as in the P2WPKH case.
-    // Non-witness part of the input: scriptSig is unchanged, a push opcode (0x16,
-    // meaning 22 bytes follow) plus the 22-byte 0014<20-byte hash> redeem script,
-    // 23 bytes in total, with its own 1-byte compact-size length prefix.
-    // 32 + 4 + 1 (length prefix) + 23 (scriptSig) + 4 (sequence) = 64 bytes = 256 WU.
-    // Input template weight: 256 + 3739 = 3995 WU.
+    // ML-DSA-44 witness: 3777 WU, as in the P2WPKH case.
+    // Non-witness part of the input: the 23-byte scriptSig (a push of the
+    // 22-byte 0014<20-byte hash> redeem script) goes, since P2MR is a native
+    // witness program: 32 + 4 + 1 (empty length) + 4 = 41 bytes = 164 WU.
+    // Input template weight: 164 + 3777 = 3941 WU.
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2shP2wpkh, 3995,)]
+        vec![Summary::Mapped(BaselineSpendType::P2shP2wpkh, 3941)]
     );
+    // One input and one 22-byte-script output, so the total is the P2WPKH
+    // Fixture's: 164 + 2 + 3941 = 4107 WU.
+    let total = migration.migrated.expect("every input is mapped");
+    assert_eq!(total.weight, 4107);
 }
 
 #[test]
@@ -1687,23 +1691,66 @@ fn p2pkh_input_is_migrated_to_an_ml_dsa_44_witness() {
     )
     .expect("valid transaction");
 
-    // ML-DSA-44 witness: 3739 WU, as in the P2WPKH case.
+    // ML-DSA-44 witness: 3777 WU, as in the P2WPKH case.
     // Non-witness part of the input: scriptSig becomes empty, like the other
     // witness-only templates: 32 + 4 + 1 (empty length) + 4 = 41 bytes = 164 WU.
-    // Input template weight: 164 + 3739 = 3903 WU.
+    // Input template weight: 164 + 3777 = 3941 WU.
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2pkh, 3903,)]
+        vec![Summary::Mapped(BaselineSpendType::P2pkh, 3941)]
     );
 
     // The transaction had no witness before migration, so it gains the 2-byte
     // segwit marker and flag. Rest of the transaction (legacy, one input, one
     // output): version 4 + input count 1 + output count 1 + output (8 + 1 + 22,
     // matching the P2PKH fixture's scriptPubKey) + locktime 4 = 41 bytes = 164 WU.
-    // Total: 164 + 2 + 3903 = 4069 WU, and vsize = ceil(4069 / 4) = 1018.
+    // Total: 164 + 2 + 3941 = 4107 WU, and vsize = ceil(4107 / 4) = 1027.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 4069);
-    assert_eq!(total.vsize, 1018);
+    assert_eq!(total.weight, 4107);
+    assert_eq!(total.vsize, 1027);
+}
+
+#[test]
+fn every_wallet_spend_migrates_to_the_same_input_weight_for_every_signer() {
+    // 164 WU non-witness (empty scriptSig) + item count 1 + control block 34
+    // = 199, plus the signature item and the leaf item:
+    //   ML-DSA-44    2423 + (3 + 1316) = 3742 -> 3941
+    //   ML-DSA-65    3312 + (3 + 1956) = 5271 -> 5470
+    //   ML-DSA-87    4630 + (3 + 2596) = 7229 -> 7428
+    //   Falcon-512    669 + (3 + 901)  = 1573 -> 1772
+    //   SLH-DSA-128s 7859 + (1 + 34)   = 7894 -> 8093
+    //   SLH-DSA-128f 17091 + (1 + 34)  = 17126 -> 17325
+    //   SHRINCS k=1   552 + (1 + 51)   = 604 -> 803 (549-byte signature, 49-byte key)
+    //   SHRINCS k=5   616 + (1 + 51)   = 668 -> 867
+    //   SHRINCS stateless 5781 + (1 + 51) = 5833 -> 6032
+    let signers = [
+        (ParameterSet::MlDsa44.sizes(), 3941),
+        (ParameterSet::MlDsa65.sizes(), 5470),
+        (ParameterSet::MlDsa87.sizes(), 7428),
+        (ParameterSet::Falcon512.sizes(), 1772),
+        (ParameterSet::SlhDsa128s.sizes(), 8093),
+        (ParameterSet::SlhDsa128f.sizes(), 17325),
+        (Shrincs::StatefulK1.sizes(), 803),
+        (Shrincs::StatefulK5.sizes(), 867),
+        (Shrincs::Stateless.sizes(), 6032),
+    ];
+    let spends = [
+        ("p2wpkh", BaselineSpendType::P2wpkh),
+        ("p2sh-p2wpkh", BaselineSpendType::P2shP2wpkh),
+        ("p2pkh", BaselineSpendType::P2pkh),
+        ("p2tr-keypath", BaselineSpendType::P2trKeyPath),
+    ];
+    for (fixture, spend_type) in spends {
+        let tx = load_fixture(fixture);
+        for (sizes, expected) in signers {
+            let migration = migrate(&tx, sizes, &[]).expect("valid transaction");
+            assert_eq!(
+                summaries(&migration.inputs),
+                vec![Summary::Mapped(spend_type, expected)],
+                "{fixture} {sizes:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -2491,14 +2538,8 @@ fn assumptions_list_the_stated_facts_the_model_relies_on() {
     )
     .expect("valid transaction");
 
-    // Per ADR-0002 and the slice 1 spec: the three assumptions every migration
-    // states, regardless of parameter set.
-    assert!(
-        migration
-            .assumptions
-            .iter()
-            .any(|a| a.contains("commit to a hash of the"))
-    );
+    // Per ADR-0002: the two assumptions every migration states, regardless of
+    // parameter set.
     assert!(
         migration
             .assumptions
@@ -2511,6 +2552,39 @@ fn assumptions_list_the_stated_facts_the_model_relies_on() {
             .iter()
             .any(|a| a.contains("outputs") && a.contains("unchanged"))
     );
+}
+
+#[test]
+fn wallet_spends_state_the_p2mr_leaf_spend_they_migrate_to() {
+    let p2mr = &[
+        "P2WPKH, P2SH-P2WPKH, P2PKH and P2TR key-path",
+        "P2MR",
+        "BIP 360",
+        "depth one",
+        "fallback leaf",
+    ];
+    for fixture in ["p2wpkh", "p2sh-p2wpkh", "p2pkh", "p2tr-keypath"] {
+        let migration = migrate(
+            &load_fixture(fixture),
+            ParameterSet::MlDsa44.sizes(),
+            &ParameterSet::MlDsa44.assumptions(),
+        )
+        .expect("valid transaction");
+        assert!(mentions(&migration.assumptions, p2mr), "{fixture}");
+        assert!(
+            !mentions(&migration.assumptions, &["hash of the public key"]),
+            "{fixture}"
+        );
+    }
+
+    // No wallet spend, so the assumption doesn't apply.
+    let migration = migrate(
+        &load_fixture("p2wsh-multisig"),
+        ParameterSet::MlDsa44.sizes(),
+        &ParameterSet::MlDsa44.assumptions(),
+    )
+    .expect("valid transaction");
+    assert!(!mentions(&migration.assumptions, &["P2MR"]));
 }
 
 #[test]
@@ -2550,7 +2624,7 @@ fn non_falcon_parameter_sets_do_not_mention_falcon_padding() {
 fn a_migrated_total_at_or_below_400_000_weight_does_not_exceed_the_relay_limit() {
     let tx = load_fixture("p2wpkh");
 
-    // ML-DSA-44 gives this fixture a migrated weight of 4069 WU, well under the
+    // ML-DSA-44 gives this fixture a migrated weight of 4107 WU, well under the
     // 400,000 WU relay limit (Bitcoin Core's MAX_STANDARD_TX_WEIGHT), which is
     // policy, not consensus (ADR-0002).
     let migration = migrate(
@@ -2565,8 +2639,8 @@ fn a_migrated_total_at_or_below_400_000_weight_does_not_exceed_the_relay_limit()
 
 #[test]
 fn a_migrated_total_over_400_000_weight_exceeds_the_relay_limit() {
-    // Each P2WPKH input migrated to SLH-DSA-128s (8057 WU template weight, see
-    // p2wpkh_input_is_migrated_to_an_slh_dsa_128s_witness) costs 8057 WU; 50 of
+    // Each P2WPKH input migrated to SLH-DSA-128s (8093 WU template weight, see
+    // p2wpkh_input_is_migrated_to_an_slh_dsa_128s_witness) costs 8093 WU; 50 of
     // them push the transaction's migrated weight past 400,000 WU.
     let signature = der_signature(72);
     let pubkey = [0u8; 33];
@@ -2627,12 +2701,13 @@ fn p2wpkh_input_is_migrated_to_a_falcon_512_witness() {
 
     // Falcon-512 (fixed padded signature per ADR-0002 assumption): 666-byte
     // signature, 897-byte public key.
-    // Witness: 1 (item count) + (3 + 666) + (3 + 897) = 1570 WU.
+    // Leaf: OP_PUSHDATA2 3 + 897 + OP_CHECKSIG 1 = 901.
+    // Witness: 1 (item count) + (3 + 666) + (3 + 901) + (1 + 33) = 1608 WU.
     // Non-witness part of the input (empty scriptSig): 41 bytes = 164 WU.
-    // Input template weight: 164 + 1570 = 1734 WU.
+    // Input template weight: 164 + 1608 = 1772 WU.
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2wpkh, 1734,)]
+        vec![Summary::Mapped(BaselineSpendType::P2wpkh, 1772)]
     );
 }
 
@@ -2649,17 +2724,18 @@ fn p2wpkh_input_is_migrated_to_an_slh_dsa_128s_witness() {
 
     // SLH-DSA-128s (FIPS 205, "small" parameter set): 7856-byte signature,
     // 32-byte public key.
-    // Witness: 1 (item count) + (3 + 7856) + (1 + 32) = 7893 WU.
+    // Leaf: direct push 1 + 32 + OP_CHECKSIG 1 = 34.
+    // Witness: 1 (item count) + (3 + 7856) + (1 + 34) + (1 + 33) = 7929 WU.
     // Non-witness part of the input (empty scriptSig): 41 bytes = 164 WU.
-    // Input template weight: 164 + 7893 = 8057 WU.
+    // Input template weight: 164 + 7929 = 8093 WU.
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2wpkh, 8057,)]
+        vec![Summary::Mapped(BaselineSpendType::P2wpkh, 8093)]
     );
 }
 
 #[test]
-fn p2wpkh_input_is_migrated_to_an_ml_dsa_44_witness() {
+fn p2wpkh_input_is_migrated_to_a_depth_one_p2mr_leaf_spend() {
     let tx = load_fixture("p2wpkh");
 
     let migration = migrate(
@@ -2670,20 +2746,46 @@ fn p2wpkh_input_is_migrated_to_an_ml_dsa_44_witness() {
     .expect("valid transaction");
 
     // ML-DSA-44 (FIPS 204): 2420-byte signature, 1312-byte public key.
-    // Witness: 1 (item count) + (3 + 2420) + (3 + 1312) = 3739 WU, 1 WU per byte.
+    // Witness [signature, leaf, control block], 1 WU per byte:
+    //   item count 1
+    //   + signature: 3-byte length prefix + 2420 = 2423
+    //   + leaf: OP_PUSHDATA2 3 + 1312 key + OP_CHECKSIG 1 = 1316, plus its
+    //     3-byte length prefix = 1319
+    //   + control block: control byte 1 + one sibling hash 32 = 33, plus its
+    //     1-byte length prefix = 34
+    //   = 1 + 2423 + 1319 + 34 = 3777 WU.
     // Non-witness part of the input: 32 + 4 + 1 (empty scriptSig) + 4 = 41 bytes = 164 WU.
-    // Input template weight: 164 + 3739 = 3903 WU.
+    // Input template weight: 164 + 3777 = 3941 WU.
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2wpkh, 3903,)]
+        vec![Summary::Mapped(BaselineSpendType::P2wpkh, 3941)]
     );
 
     // Rest of the transaction: version 4 + counts 2 + output (8 + 1 + 22) + locktime 4 = 41 bytes
     // = 164 WU, plus 2 WU for the segwit marker and flag.
-    // Total: 164 + 2 + 3903 = 4069 WU, and vsize = ceil(4069 / 4) = 1018.
+    // Total: 164 + 2 + 3941 = 4107 WU, and vsize = ceil(4107 / 4) = 1027.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 4069);
-    assert_eq!(total.vsize, 1018);
+    assert_eq!(total.weight, 4107);
+    assert_eq!(total.vsize, 1027);
+}
+
+#[test]
+fn p2wpkh_input_with_todays_schnorr_sizes_costs_more_than_today_not_less() {
+    let sizes = SignatureSizes {
+        signature: 64,
+        public_key: 32,
+    };
+
+    let migration = migrate(&load_fixture("p2wpkh"), sizes, &[]).expect("valid transaction");
+
+    // A 64-byte signature and a 32-byte key, secp256k1 in a P2MR leaf.
+    // Witness: item count 1 + (1 + 64) + leaf (1 + (1 + 32 + 1)) + control
+    // block (1 + 33) = 135. Input: 164 + 135 = 299 WU, above the 271 this
+    // input weighs today. A bare [signature, key] would be 263.
+    assert_eq!(
+        summaries(&migration.inputs),
+        vec![Summary::Mapped(BaselineSpendType::P2wpkh, 299)]
+    );
 }
 
 /// Weight of a compact size for `value`, for the small ranges these strategies use.
@@ -2726,8 +2828,9 @@ fn mapped_tx_with_removable_weight() -> impl Strategy<Value = (Vec<u8>, u64)> {
             let mut redeem_script_push = vec![0x16, 0x00, 0x14];
             redeem_script_push.extend_from_slice(&[0u8; 20]);
             let tx = segwit_tx(&redeem_script_push, &[&signature, &pubkey]);
-            // The scriptSig is unchanged by migration, so nothing there is removable.
-            let removable = 1
+            // The 23-byte scriptSig goes too, at 4 WU/byte.
+            let removable = 4 * 23
+                + 1
                 + compact_size_weight(u64::from(sig_len))
                 + u64::from(sig_len)
                 + compact_size_weight(u64::from(pk_len))
@@ -2833,17 +2936,17 @@ fn regime_weights(tx: &[u8]) -> Vec<Option<(u64, u64, u64)>> {
 
 #[test]
 fn one_input_spend_is_priced_under_each_regime() {
-    // P2WPKH Fixture at ML-DSA-44: migrated weight 4,069 today, one 2,420-byte
+    // P2WPKH Fixture at ML-DSA-44: migrated weight 4,107 today, one 2,420-byte
     // signature, whose witness item is 3 + 2,420 = 2,423 bytes.
-    // (b) 4,069 - 2,420 + ceil(4 x 2,420 / 6) = 4,069 - 2,420 + 1,614 = 3,263.
-    // (c) 4,069 - 2,423 = 1,646; the item count goes 2 -> 1, still 1 byte.
+    // (b) 4,107 - 2,420 + ceil(4 x 2,420 / 6) = 4,107 - 2,420 + 1,614 = 3,301.
+    // (c) 4,107 - 2,423 = 1,684; the item count goes 3 -> 2, still 1 byte.
     // The pqdata area holds the item, length prefix included: 2,423 bytes.
     assert_eq!(
         regime_weights(&load_fixture("p2wpkh")),
         vec![
-            Some((4069, 1018, 0)),
-            Some((3263, 816, 0)),
-            Some((1646, 412, 2423)),
+            Some((4107, 1027, 0)),
+            Some((3301, 826, 0)),
+            Some((1684, 421, 2423)),
         ]
     );
 }
@@ -2917,7 +3020,7 @@ fn added_weight_is_migrated_minus_today_for_a_mapped_input_and_none_for_an_unmap
     let grew = InputResult::Mapped {
         spend_type: BaselineSpendType::P2wpkh,
         baseline_weight: 270,
-        template_weight: 3_903,
+        template_weight: 3_941,
     };
     // A template may in principle shrink an input, so the result is signed.
     let shrank = InputResult::Mapped {
@@ -2930,7 +3033,7 @@ fn added_weight_is_migrated_minus_today_for_a_mapped_input_and_none_for_an_unmap
         baseline_weight: 452,
     };
 
-    assert_eq!(grew.added_weight(), Some(3_633));
+    assert_eq!(grew.added_weight(), Some(3_671));
     assert_eq!(shrank.added_weight(), Some(-100));
     assert_eq!(unmapped.added_weight(), None);
 }

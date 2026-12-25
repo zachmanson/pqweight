@@ -47,25 +47,14 @@ scriptSig and witness unchanged.
 
 scriptSig (empty) and witness (empty or absent) unchanged.
 
-### P2WPKH
+### Wallet spends: P2WPKH, P2SH-P2WPKH, P2PKH and P2TR key-path
 
-- scriptSig: unchanged (empty).
-- Witness: `[SIG, PK]`.
+All four become the same spend: a depth-1 leaf of a P2MR output (BIP 360), the input `pqweight table` prices ("Transaction shape", "Byte layout").
 
-### P2SH-P2WPKH
-
-- scriptSig: unchanged (the one push of `0014<20 bytes>`).
-- Witness: `[SIG, PK]`.
-
-### P2PKH
-
-- scriptSig: becomes empty.
-- Witness: `[SIG, PK]`.
-
-### P2TR key-path
-
-- scriptSig: unchanged (empty).
-- Witness: `[SIG, PK]`. The original single 64 or 65-byte item is replaced. PQ outputs commit to a hash of the key, so the key is revealed at spend time.
+- scriptSig: empty. P2MR is a native witness program, so P2SH-P2WPKH loses its one push of `0014<20 bytes>` (23 bytes) and P2PKH its signature and key.
+- Witness: `[SIG, leaf, control block]`, replacing whatever witness there was.
+- Leaf: a push of `PK`, then `OP_CHECKSIG`.
+- Control block: 33 bytes, the control byte plus one 32-byte sibling hash. Depth 1 because a realistic output has a second, fallback leaf. There is no original tree to keep the depth of, unlike the script-path templates below.
 
 ### P2WSH multisig
 
@@ -133,7 +122,10 @@ Today: witness `[stack items…, script]`.
 
 ## Worked checks
 
-Two figures from the tickets, re-derived from the rules above.
+Figures from the tickets, re-derived from the rules above.
+
+- **P2WPKH, ML-DSA-44** (empty scriptSig, so 41 non-witness bytes): leaf = 3 + 1,312 + 1 = 1,316. Witness = 1 + (3 + 2,420) + (3 + 1,316) + (1 + 33) = 3,777. Template weight = 4 × 41 + 3,777 = 3,941. P2SH-P2WPKH, P2PKH and P2TR key-path inputs come out the same.
+- **P2WPKH, 64-byte signature and 32-byte key**: leaf = 1 + 32 + 1 = 34. Witness = 1 + (1 + 64) + (1 + 34) + (1 + 33) = 135. Template weight = 164 + 135 = 299.
 
 - **P2WSH multisig 2-of-3, ML-DSA-44** (Fixture `p2wsh-multisig`, empty scriptSig, so 41 non-witness bytes): `script'` = 1 + 3 × (3 + 1,312) + 1 + 1 = 3,948 bytes, a 3-byte prefix. Witness = 1 (count) + 1 (empty dummy, length 0) + 2 × (3 + 2,420) + (3 + 3,948) = 8,799. Template weight = 4 × 41 + 8,799 = 8,963.
 - **P2TR script-path single-key, ML-DSA-44** (Fixture `p2tr-scriptpath`, leaf `20<key>ac`, control block 33 bytes, so k = 0): leaf' = 3 + 1,312 + 1 = 1,316. control block' = 1. Witness = 1 + (3 + 2,420) + (3 + 1,316) + (1 + 1) = 3,745.

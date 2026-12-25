@@ -41,19 +41,21 @@ pqweight table [--markdown | --json]
 
 ### Weight of a transaction
 
+The one-transaction examples below use the `p2wpkh` Fixture (`crates/pqweight/tests/fixtures/p2wpkh.hex`) unless they say otherwise.
+
 ```sh
 $ pqweight weight 02000000000101...
-weight: 436
-vsize: 109
+weight: 437
+vsize: 110
 stripped size: 82
-total size: 190
+total size: 191
 ```
 
 `--json` gives one line you can pipe into `jq`:
 
 ```sh
 $ pqweight weight --json 02000000000101...
-{"weight":436,"vsize":109,"stripped_size":82,"total_size":190}
+{"weight":437,"vsize":110,"stripped_size":82,"total_size":191}
 ```
 
 Getting the hex from a node:
@@ -77,13 +79,13 @@ $ pqweight --fee-rate 10 02000000000101...
 post-quantum weight by parameter set, under today's rules
 
               weight (WU)  vsize (vB)  x today  fee (sat, 10 sat/vB)
-today                 436         109     1.0x                 1,090
-ml-dsa-44           4,069       1,018     9.3x                10,180
-ml-dsa-65           5,598       1,400    12.8x                14,000
-ml-dsa-87           7,556       1,889    17.3x                18,890
-falcon-512          1,900         475     4.4x                 4,750
-slh-dsa-128s        8,223       2,056    18.9x                20,560
-slh-dsa-128f       17,455       4,364    40.0x                43,640
+today                 437         110     1.0x                 1,100
+ml-dsa-44           4,107       1,027     9.4x                10,270
+ml-dsa-65           5,636       1,409    12.9x                14,090
+ml-dsa-87           7,594       1,899    17.4x                18,990
+falcon-512          1,938         485     4.4x                 4,850
+slh-dsa-128s        8,259       2,065    18.9x                20,650
+slh-dsa-128f       17,491       4,373    40.0x                43,730
 
 hypothetical pricing (1:6 discount, pqdata area): pqweight table
 ```
@@ -94,22 +96,22 @@ For one parameter set, per input:
 
 ```sh
 $ pqweight migrate --scheme ml-dsa-44 --fee-rate 10 02000000000101...
-ml-dsa-44: 9.3x the weight, 9.3x the fee
+ml-dsa-44: 9.4x the weight, 9.3x the fee
 
                       today  post-quantum
-weight (WU)             436         4,069
-vsize (vB)              109         1,018
-fee (sat, 10 sat/vB)  1,090        10,180
+weight (WU)             437         4,107
+vsize (vB)              110         1,027
+fee (sat, 10 sat/vB)  1,100        10,270
 
 inputs
-  #0  P2WPKH  270 -> 3,903 WU  key: Hashed until spend
+  #0  P2WPKH  271 -> 3,941 WU  key: Hashed until spend
 
 fits the 400,000 WU relay limit: yes
 
 assumptions
-  - PQ outputs commit to a hash of the public key, as today's outputs do
   - the 520-byte stack element limit (witness items and pushes inside a script) and sigop accounting are changed by a soft fork
   - outputs are unchanged by migration
+  - P2WPKH, P2SH-P2WPKH, P2PKH and P2TR key-path spends migrate to a P2MR leaf spend (BIP 360): empty scriptSig, witness of the signature, a leaf that pushes the key before OP_CHECKSIG, and a 33-byte control block; the leaf is at depth one because a realistic output has a second, fallback leaf
 ```
 
 Each input is either mapped to a template (its Input weight today -> migrated, and its Key exposure) or unmapped with the reason. A transaction only gets a migrated total when every input is mapped:
@@ -133,7 +135,7 @@ When an Unmapped reason has a known explanation (so far only P2PK, whose output 
 
 ```sh
 $ pqweight migrate --scheme falcon-512 --json <a P2TR key-path spend>
-{"scheme":"falcon-512","signature_sizes":{"signature":666,"public_key":897},"inputs":[{"status":"mapped","spend_type":"P2TR key-path","baseline_weight":230,"template_weight":1734,"key_exposure":"Exposed in output"}],"baseline":{"weight":396,"vsize":99,"stripped_size":82,"total_size":150},"migrated":{"weight":1900,"vsize":475,"stripped_size":82,"total_size":1654},"exceeds_relay_limit":false,"assumptions":[...]}
+{"scheme":"falcon-512","signature_sizes":{"signature":666,"public_key":897},"inputs":[{"status":"mapped","spend_type":"P2TR key-path","baseline_weight":230,"template_weight":1772,"key_exposure":"Exposed in output"}],"baseline":{"weight":396,"vsize":99,"stripped_size":82,"total_size":150},"migrated":{"weight":1938,"vsize":485,"stripped_size":82,"total_size":1692},"exceeds_relay_limit":false,"assumptions":[...]}
 ```
 
 `--json-lines` does the same for a file (or stdin) of one hex per line, printing one object per transaction with its line number first (`{"line":1,"scheme":...}`). A line that doesn't parse prints `{"line":N,"error":"..."}` and the rest still run. This is the per-transaction view behind `aggregate`'s totals, so "which transaction produced this?" is a `jq` filter away:
@@ -153,9 +155,9 @@ $ pqweight --sig-bytes 549 --pk-bytes 49 --fee-rate 10 02000000000101...
 post-quantum weight by parameter set, under today's rules
 
                              weight (WU)  vsize (vB)  x today  fee (sat, 10 sat/vB)
-today                                436         109     1.0x                 1,090
+today                                437         110     1.0x                 1,100
 ...
-custom (549 B sig, 49 B pk)          933         234     2.1x                 2,340
+custom (549 B sig, 49 B pk)          969         243     2.2x                 2,430
 
 assumptions
   - signature size 549 bytes and public key size 49 bytes are user-supplied, not taken from any spec
@@ -188,30 +190,30 @@ unmapped inputs: 0
 parse errors: 0
 baseline weight: 1880
 baseline vsize: 472
-migrated weight: 21342
-migrated vsize: 5338
+migrated weight: 21418
+migrated vsize: 5356
 baseline fee: 2360 sat
-migrated fee: 26690 sat
+migrated fee: 26780 sat
 partially mapped baseline weight: 0 (0.0% of baseline)
 by pricing regime (fully mapped transactions only)
   regime                       WU  vsize  fee sat  pqdata bytes  blocks
-  (a) today                21,342  5,338   26,690             0     0.0
-  (b) 1:6 signature bytes  17,311  4,329   21,645             0     0.0
-  (c) pqdata area           9,227  2,308        -        12,115     0.0
+  (a) today                21,418  5,356   26,780             0     0.0
+  (b) 1:6 signature bytes  17,387  4,349   21,745             0     0.0
+  (c) pqdata area           9,303  2,326        -        12,115     0.0
 (b) weighs each PQ signature byte at 4/6 WU (ajtowns' 1:6 example); (c) moves PQ signatures to a separate 10,000,000-byte pqdata area outside the 4,000,000 WU limit (ajtowns' sizing), which no proposal prices. Neither is a proposal. blocks = max(WU / 4,000,000, pqdata bytes / 10,000,000)
 by spend type (WU columns are Input weight; added = post-quantum - today)
   spend type                   inputs  % inputs  today WU  % today  post-quantum WU  added WU  % added
 mapped
-  P2WSH multisig 2-of-3             1     25.0%       416    34.2%            8,963     8,547    43.9%
-  P2TR key-path                     1     25.0%       230    18.9%            3,903     3,673    18.9%
-  P2WPKH                            1     25.0%       271    22.3%            3,903     3,632    18.7%
+  P2WSH multisig 2-of-3             1     25.0%       416    34.2%            8,963     8,547    43.7%
+  P2TR key-path                     1     25.0%       230    18.9%            3,941     3,711    19.0%
+  P2WPKH                            1     25.0%       271    22.3%            3,941     3,670    18.8%
   P2TR script-path single-key       1     25.0%       299    24.6%            3,909     3,610    18.5%
 unmapped
   (none)
 by key exposure (mapped = inputs with a template; WU columns before "unmapped" are theirs)
   key exposure        mapped  today WU  post-quantum WU  added WU  % added  unmapped  unmapped WU
-  Exposed in output        2       529            7,812     7,283    37.4%         0            0
-  Hashed until spend       2       687           12,866    12,179    62.6%         0            0
+  Exposed in output        2       529            7,850     7,321    37.5%         0            0
+  Hashed until spend       2       687           12,904    12,217    62.5%         0            0
   No key                   0         0                0         0     0.0%         0            0
   Undetermined             0         0                0         0     0.0%         0            0
 ```

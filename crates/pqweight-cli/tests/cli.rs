@@ -138,14 +138,14 @@ fn migrate_command_prints_the_migrated_total_and_assumptions() {
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
     // Weights hand-derived the same way as
-    // pqweight::tests::migrate::p2wpkh_input_is_migrated_to_an_ml_dsa_44_witness.
+    // pqweight::tests::migrate::p2wpkh_input_is_migrated_to_a_depth_one_p2mr_leaf_spend.
     // Columns: today, post-quantum.
-    assert_eq!(row_after(&text, "weight (WU)"), ["437", "4,069"], "{text}");
-    assert_eq!(row_after(&text, "vsize (vB)"), ["110", "1,018"], "{text}");
-    // 4069 / 437 = 9.31.
+    assert_eq!(row_after(&text, "weight (WU)"), ["437", "4,107"], "{text}");
+    assert_eq!(row_after(&text, "vsize (vB)"), ["110", "1,027"], "{text}");
+    // 4107 / 437 = 9.40.
     assert_eq!(
         text.lines().next(),
-        Some("ml-dsa-44: 9.3x the weight"),
+        Some("ml-dsa-44: 9.4x the weight"),
         "{text}"
     );
     assert!(
@@ -187,17 +187,17 @@ fn migrate_command_reports_fees_when_a_fee_rate_is_given() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
-    // Baseline vsize is the fixture's oracle vsize (109); PQ vsize is 1018
+    // Baseline vsize is the fixture's oracle vsize (110); PQ vsize is 1027
     // (see the test above), both at 2 sat/vB.
     assert_eq!(
         row_after(&text, "fee (sat, 2 sat/vB)"),
-        [(2 * fx.vsize).to_string().as_str(), "2,036"],
+        [(2 * fx.vsize).to_string().as_str(), "2,054"],
         "{text}"
     );
-    // 2036 / 218 = 9.34.
+    // 2054 / 220 = 9.34.
     assert_eq!(
         text.lines().next(),
-        Some("ml-dsa-44: 9.3x the weight, 9.3x the fee"),
+        Some("ml-dsa-44: 9.4x the weight, 9.3x the fee"),
         "{text}"
     );
 }
@@ -213,8 +213,8 @@ fn migrate_command_json_flag_prints_machine_readable_output() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     let json: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("valid JSON");
-    assert_eq!(json["migrated"]["weight"], 4069);
-    assert_eq!(json["migrated"]["vsize"], 1018);
+    assert_eq!(json["migrated"]["weight"], 4107);
+    assert_eq!(json["migrated"]["vsize"], 1027);
     assert_eq!(json["exceeds_relay_limit"], false);
     assert!(
         json["assumptions"]
@@ -400,10 +400,10 @@ fn aggregate_command_sums_totals_over_a_multi_line_file() {
         text.contains(&format!("baseline weight: {}", 2 * fx.weight)),
         "{text}"
     );
-    // PQ weight per p2wpkh input at ML-DSA-44 is 4069 WU (see
-    // pqweight::tests::migrate::p2wpkh_input_is_migrated_to_an_ml_dsa_44_witness).
+    // PQ weight per p2wpkh input at ML-DSA-44 is 4107 WU (see
+    // pqweight::tests::migrate::p2wpkh_input_is_migrated_to_a_depth_one_p2mr_leaf_spend).
     assert!(
-        text.contains(&format!("migrated weight: {}", 2 * 4069)),
+        text.contains(&format!("migrated weight: {}", 2 * 4107)),
         "{text}"
     );
 }
@@ -597,13 +597,13 @@ fn aggregate_command_prints_a_breakdown_by_spend_type_and_unmapped_reason() {
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
     // Input weights from the library's breakdown test: P2WPKH 271 each (template
-    // 3903 each), P2TR key-path with annex 234. 542 / 776 = 69.8%,
+    // 3941 each), P2TR key-path with annex 234. 542 / 776 = 69.8%,
     // 234 / 776 = 30.2%.
     // Columns: inputs, % inputs, today WU, % today, post-quantum WU, added WU,
-    // % added (of all Added weight). 2 x (3903 - 271) = 7264 added.
+    // % added (of all Added weight). 2 x (3941 - 271) = 7340 added.
     assert_eq!(
         row_after(&text, "P2WPKH"),
-        ["2", "66.7%", "542", "69.8%", "7,806", "7,264", "100.0%"]
+        ["2", "66.7%", "542", "69.8%", "7,882", "7,340", "100.0%"]
     );
     assert_eq!(
         row_after(&text, "P2TR key-path with annex"),
@@ -745,17 +745,17 @@ fn aggregate_command_sorts_mapped_breakdown_rows_by_added_weight() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
-    // Input weights: P2WPKH 271 -> 3903 (3632 added), P2TR key-path 41 x 4 +
-    // witness 1 + (1 + 64) = 230 -> 3903 (3673 added), P2TR key-path with annex
-    // Unmapped at 234. 735 baseline Input weight, 7305 Added weight in all.
+    // Input weights: P2WPKH 271 -> 3941 (3670 added), P2TR key-path 41 x 4 +
+    // witness 1 + (1 + 64) = 230 -> 3941 (3711 added), P2TR key-path with annex
+    // Unmapped at 234. 735 baseline Input weight, 7381 Added weight in all.
     // P2WPKH is larger today but P2TR key-path adds more, so it comes first.
     assert_eq!(
         row_after(&text, "P2TR key-path"),
-        ["1", "33.3%", "230", "31.3%", "3,903", "3,673", "50.3%"]
+        ["1", "33.3%", "230", "31.3%", "3,941", "3,711", "50.3%"]
     );
     assert_eq!(
         row_after(&text, "P2WPKH"),
-        ["1", "33.3%", "271", "36.9%", "3,903", "3,632", "49.7%"]
+        ["1", "33.3%", "271", "36.9%", "3,941", "3,670", "49.7%"]
     );
     assert_eq!(
         row_after(&text, "P2TR key-path with annex"),
@@ -776,7 +776,7 @@ fn migrate_command_names_the_key_exposure_of_every_input() {
     let cases = [
         (
             "p2wpkh",
-            "P2WPKH  271 -> 3,903 WU  key: Hashed until spend",
+            "P2WPKH  271 -> 3,941 WU  key: Hashed until spend",
             "Hashed until spend",
         ),
         (
@@ -822,11 +822,11 @@ fn aggregate_command_prints_added_weight_by_key_exposure() {
     let text = stdout(&output);
     // Columns: mapped, today WU, post-quantum WU, added WU, % added (of all
     // Added weight), unmapped, unmapped WU (their baseline Input weight).
-    // P2WPKH: 2 x 271 = 542 today, 2 x 3903 = 7806 migrated, 7264 added: all of it.
+    // P2WPKH: 2 x 271 = 542 today, 2 x 3941 = 7882 migrated, 7340 added: all of it.
     // P2TR key-path with annex: Unmapped, 234.
     assert_eq!(
         row_after(&text, "Hashed until spend"),
-        ["2", "542", "7,806", "7,264", "100.0%", "0", "0"]
+        ["2", "542", "7,882", "7,340", "100.0%", "0", "0"]
     );
     assert_eq!(
         row_after(&text, "Exposed in output"),
@@ -881,7 +881,7 @@ fn migrate_json_lines_prints_one_migrate_json_object_per_line_of_a_file() {
         assert_eq!(*line, expected);
     }
     let first: serde_json::Value = serde_json::from_str(lines[0]).expect("valid JSON");
-    assert_eq!(first["migrated"]["weight"], 4069);
+    assert_eq!(first["migrated"]["weight"], 4107);
 }
 
 #[test]
@@ -900,7 +900,7 @@ fn migrate_json_lines_reads_stdin_skips_blank_lines_and_reports_a_bad_line_in_pl
         .map(|line| serde_json::from_str(line).expect("valid JSON"))
         .collect();
     assert_eq!(lines.len(), 3, "{text}");
-    assert_eq!(lines[0]["migrated"]["weight"], 4069);
+    assert_eq!(lines[0]["migrated"]["weight"], 4107);
     assert_eq!(lines[0]["line"], 1);
     // Line numbers count the blank line, as `aggregate`'s do.
     assert_eq!(lines[1]["line"], 3);
@@ -910,7 +910,7 @@ fn migrate_json_lines_reads_stdin_skips_blank_lines_and_reports_a_bad_line_in_pl
             .is_some_and(|e| e.contains("hex")),
         "{text}"
     );
-    assert_eq!(lines[2]["migrated"]["weight"], 4069);
+    assert_eq!(lines[2]["migrated"]["weight"], 4107);
     assert_eq!(lines[2]["line"], 4);
 }
 
@@ -978,16 +978,16 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
     );
 
     // Oracle weight/vsize: p2wpkh 437/110, p2tr-keypath 396/99,
-    // p2tr-keypath-annex 400/100 (partially mapped). Migrated: 4069/1018 for
+    // p2tr-keypath-annex 400/100 (partially mapped). Migrated: 4107/1027 for
     // each of the first two (see migrate_command_prints_the_migrated_total_and_assumptions).
     // Fees at 1.5 sat/vB, rounded up per transaction: 165 + 149 + 150 = 464
-    // today, 1527 + 1527 = 3054 migrated. Input weights as in
+    // today, 1541 + 1541 = 3082 migrated. Input weights as in
     // aggregate_command_sorts_mapped_breakdown_rows_by_added_weight.
-    // Regimes: each migrated transaction is 4069/1018 (a), 3263/816 (b),
-    // 1646/412 with 2423 pqdata bytes (c), hand-derived in the library's
-    // migrate.rs. (b) fee 2 x 1224. Blocks needed is the exact
-    // max(weight / 4,000,000, pqdata / 10,000,000): (a) 8138 / 4 M = 0.0020345,
-    // (b) 6526 / 4 M = 0.0016315, (c) max(3292 / 4 M, 4846 / 10 M) = 0.000823.
+    // Regimes: each migrated transaction is 4107/1027 (a), 3301/826 (b),
+    // 1684/421 with 2423 pqdata bytes (c), hand-derived in the library's
+    // migrate.rs. (b) fee 2 x 1239. Blocks needed is the exact
+    // max(weight / 4,000,000, pqdata / 10,000,000): (a) 8214 / 4 M = 0.0020535,
+    // (b) 6602 / 4 M = 0.0016505, (c) max(3368 / 4 M, 4846 / 10 M) = 0.000842.
     let errors = json
         .as_object_mut()
         .unwrap()
@@ -1002,33 +1002,33 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
             "counts": {"parsed": 3, "fully_mapped": 2, "partially_mapped": 1,
                        "unmapped_inputs": 1, "parse_errors": 1},
             "baseline": {"weight": 1233, "vsize": 309},
-            "migrated": {"weight": 8138, "vsize": 2036},
+            "migrated": {"weight": 8214, "vsize": 2054},
             "partially_mapped": {"weight": 400, "vsize": 100},
-            "fee": {"baseline": 464, "migrated": 3054},
+            "fee": {"baseline": 464, "migrated": 3082},
             "regimes": [
-                {"regime": "today", "weight": 8138, "vsize": 2036, "pqdata_bytes": 0,
-                 "fee": 3054, "blocks_needed": 0.002_034_5},
-                {"regime": "one_to_six", "weight": 6526, "vsize": 1632, "pqdata_bytes": 0,
-                 "fee": 2448, "blocks_needed": 0.001_631_5},
-                {"regime": "pqdata_area", "weight": 3292, "vsize": 824, "pqdata_bytes": 4846,
-                 "fee": null, "blocks_needed": 0.000_823},
+                {"regime": "today", "weight": 8214, "vsize": 2054, "pqdata_bytes": 0,
+                 "fee": 3082, "blocks_needed": 0.002_053_5},
+                {"regime": "one_to_six", "weight": 6602, "vsize": 1652, "pqdata_bytes": 0,
+                 "fee": 2478, "blocks_needed": 0.001_650_5},
+                {"regime": "pqdata_area", "weight": 3368, "vsize": 842, "pqdata_bytes": 4846,
+                 "fee": null, "blocks_needed": 0.000_842},
             ],
             "breakdown": [
                 {"status": "mapped", "spend_type": "P2TR key-path",
                  "key_exposure": "Exposed in output", "inputs": 1,
-                 "baseline_weight": 230, "migrated_weight": 3903, "added_weight": 3673},
+                 "baseline_weight": 230, "migrated_weight": 3941, "added_weight": 3711},
                 {"status": "mapped", "spend_type": "P2WPKH",
                  "key_exposure": "Hashed until spend", "inputs": 1,
-                 "baseline_weight": 271, "migrated_weight": 3903, "added_weight": 3632},
+                 "baseline_weight": 271, "migrated_weight": 3941, "added_weight": 3670},
                 {"status": "unmapped", "reason": "P2TR key-path with annex",
                  "key_exposure": "Exposed in output", "inputs": 1, "baseline_weight": 234},
             ],
             "key_exposure": [
                 {"key_exposure": "Exposed in output", "mapped_inputs": 1,
-                 "baseline_weight": 230, "migrated_weight": 3903, "added_weight": 3673,
+                 "baseline_weight": 230, "migrated_weight": 3941, "added_weight": 3711,
                  "unmapped_inputs": 1, "unmapped_baseline_weight": 234},
                 {"key_exposure": "Hashed until spend", "mapped_inputs": 1,
-                 "baseline_weight": 271, "migrated_weight": 3903, "added_weight": 3632,
+                 "baseline_weight": 271, "migrated_weight": 3941, "added_weight": 3670,
                  "unmapped_inputs": 0, "unmapped_baseline_weight": 0},
                 {"key_exposure": "No key", "mapped_inputs": 0,
                  "baseline_weight": 0, "migrated_weight": 0, "added_weight": 0,
@@ -1571,15 +1571,15 @@ fn aggregate_command_prints_a_row_per_pricing_regime() {
     // up); (c) has no fee.
     assert_eq!(
         row_after(&text, "(a) today"),
-        ["13,198", "3,301", "4,952", "0", "0.0"]
+        ["13,236", "3,310", "4,966", "0", "0.0"]
     );
     assert_eq!(
         row_after(&text, "(b) 1:6 signature bytes"),
-        ["10,779", "2,695", "4,043", "0", "0.0"]
+        ["10,817", "2,705", "4,058", "0", "0.0"]
     );
     assert_eq!(
         row_after(&text, "(c) pqdata area"),
-        ["5,929", "1,483", "-", "7,269", "0.0"]
+        ["5,967", "1,492", "-", "7,269", "0.0"]
     );
 }
 

@@ -71,16 +71,15 @@ fn fixture_hex(name: &str) -> String {
 #[test]
 fn baseline_and_migrated_totals_are_summed_across_two_fixtures() {
     // p2wpkh: Oracle baseline weight 437, vsize 110. Migrated (ML-DSA-44):
-    // weight 4069, vsize 1018 (see migrate.rs::p2wpkh_input_is_migrated_to_an_ml_dsa_44_witness).
+    // weight 4107, vsize 1027 (see
+    // migrate.rs::p2wpkh_input_is_migrated_to_a_depth_one_p2mr_leaf_spend).
     //
     // p2sh-p2wpkh: Oracle baseline weight 529, vsize 133. Migrated
-    // (ML-DSA-44): input template weight 3995 WU (see
-    // migrate.rs::p2sh_p2wpkh_input_is_migrated_keeping_the_redeem_script_scriptsig),
-    // and since this scriptSig is unchanged by migration, the transaction's
-    // stripped_size is unchanged at 105 bytes (weight 529 = 3*105 + 214).
-    // Migrated total_size = 105 (stripped) + 2 (marker/flag) + 3739 (ML-DSA-44
-    // witness, same as the P2WPKH case since there's one input) = 3846.
-    // Migrated weight = 3*105 + 3846 = 4161, vsize = ceil(4161/4) = 1041.
+    // (ML-DSA-44): the 23-byte scriptSig goes, so stripped_size falls from 105
+    // bytes (weight 529 = 3*105 + 214) to 82. Migrated total_size = 82
+    // (stripped) + 2 (marker/flag) + 3777 (ML-DSA-44 witness, same as the
+    // P2WPKH case since there's one input) = 3861. Migrated weight = 3*82 +
+    // 3861 = 4107, vsize = ceil(4107/4) = 1027.
     let lines = vec![fixture_hex("p2wpkh"), fixture_hex("p2sh-p2wpkh")];
 
     let result = aggregate(lines.into_iter(), ParameterSet::MlDsa44.sizes(), None);
@@ -88,8 +87,8 @@ fn baseline_and_migrated_totals_are_summed_across_two_fixtures() {
     assert_eq!(result.baseline.weight, 437 + 529);
     assert_eq!(result.baseline.vsize, 110 + 133);
     let migrated = result.migrated.expect("both fixtures fully mapped");
-    assert_eq!(migrated.weight, 4069 + 4161);
-    assert_eq!(migrated.vsize, 1018 + 1041);
+    assert_eq!(migrated.weight, 4107 + 4107);
+    assert_eq!(migrated.vsize, 1027 + 1027);
     assert_eq!(result.counts.parsed, 2);
     assert_eq!(result.counts.fully_mapped, 2);
     assert_eq!(result.counts.partially_mapped, 0);
@@ -116,7 +115,7 @@ fn a_malformed_line_is_recorded_and_does_not_abort_the_batch() {
     // The two valid lines are still aggregated.
     assert_eq!(result.baseline.weight, 437 + 529);
     let migrated = result.migrated.expect("both valid fixtures fully mapped");
-    assert_eq!(migrated.weight, 4069 + 4161);
+    assert_eq!(migrated.weight, 4107 + 4107);
 }
 
 #[test]
@@ -147,8 +146,8 @@ fn an_unmapped_input_counts_toward_baseline_but_is_excluded_from_the_migrated_to
     // Migrated total is present (p2wpkh is fully mapped) and excludes the
     // unmapped transaction's weight entirely.
     let migrated = result.migrated.expect("one fully mapped transaction");
-    assert_eq!(migrated.weight, 4069);
-    assert_eq!(migrated.vsize, 1018);
+    assert_eq!(migrated.weight, 4107);
+    assert_eq!(migrated.vsize, 1027);
 }
 
 #[test]
@@ -187,7 +186,7 @@ fn fee_totals_sum_per_transaction_fees_not_the_fee_of_a_summed_vsize() {
 #[test]
 fn breakdown_has_one_row_per_spend_type_and_unmapped_reason_in_order_of_first_appearance() {
     // p2wpkh: Input weight 271 (41 non-witness bytes x 4 + 107 witness bytes),
-    // ML-DSA-44 template weight 3903 (see migrate.rs).
+    // ML-DSA-44 template weight 3941 (see migrate.rs).
     // p2tr-keypath-annex: 41 non-witness bytes x 4 = 164, witness: item count 1
     // + (1 + 64 signature) + (1 + 3 annex) = 70.
     let lines = vec![
@@ -205,7 +204,7 @@ fn breakdown_has_one_row_per_spend_type_and_unmapped_reason_in_order_of_first_ap
                 kind: BreakdownKind::Mapped(BaselineSpendType::P2wpkh),
                 inputs: 2,
                 baseline_weight: 2 * 271,
-                migrated_weight: Some(2 * 3903),
+                migrated_weight: Some(2 * 3941),
             },
             BreakdownRow {
                 kind: BreakdownKind::Unmapped(UnmappedReason::P2trKeyPathAnnex),
@@ -233,10 +232,10 @@ fn partially_mapped_transactions_have_their_own_baseline_totals() {
 #[test]
 fn exposure_has_one_row_per_key_exposure_summing_its_inputs_and_counting_unmapped_ones_apart() {
     // Input weights at ML-DSA-44, each 41 non-witness bytes x 4 = 164 WU plus witness:
-    // - P2TR key-path, built: witness 1 + (1 + 64) = 66, so 230. Template 3903
-    //   (same [signature, key] witness as P2WPKH, see migrate.rs).
+    // - P2TR key-path, built: witness 1 + (1 + 64) = 66, so 230. Template 3941
+    //   (same P2MR leaf spend as P2WPKH, see migrate.rs).
     // - p2tr-keypath-annex fixture: Unmapped, 164 + 70 = 234 (see the breakdown test).
-    // - p2wpkh fixture: 271, template 3903.
+    // - p2wpkh fixture: 271, template 3941.
     // - legacy anchor: 164, no witness before or after, so 164.
     let lines = vec![
         to_hex(&segwit_tx(&[], &[&[0u8; 64]])),
@@ -258,8 +257,8 @@ fn exposure_has_one_row_per_key_exposure_summing_its_inputs_and_counting_unmappe
     assert_eq!(
         result.exposure,
         vec![
-            row(KeyExposure::ExposedInOutput, (1, 230, 3903), (1, 234)),
-            row(KeyExposure::HashedUntilSpend, (1, 271, 3903), (0, 0)),
+            row(KeyExposure::ExposedInOutput, (1, 230, 3941), (1, 234)),
+            row(KeyExposure::HashedUntilSpend, (1, 271, 3941), (0, 0)),
             row(KeyExposure::NoKey, (1, 164, 164), (0, 0)),
             row(KeyExposure::Undetermined, (0, 0, 0), (0, 0)),
         ]
@@ -269,13 +268,13 @@ fn exposure_has_one_row_per_key_exposure_summing_its_inputs_and_counting_unmappe
         .iter()
         .map(ExposureRow::added_weight)
         .collect();
-    assert_eq!(added, vec![3903 - 230, 3903 - 271, 0, 0]);
+    assert_eq!(added, vec![3941 - 230, 3941 - 271, 0, 0]);
 }
 
 #[test]
 fn a_mapped_breakdown_row_has_added_weight_and_an_unmapped_one_has_none() {
     // Same batch and Input weights as the exposure test above: P2TR key-path 230
-    // -> 3903, p2tr-keypath-annex Unmapped at 234, P2WPKH 271 -> 3903, legacy
+    // -> 3941, p2tr-keypath-annex Unmapped at 234, P2WPKH 271 -> 3941, legacy
     // anchor 164 -> 164.
     let lines = vec![
         to_hex(&segwit_tx(&[], &[&[0u8; 64]])),
@@ -296,7 +295,7 @@ fn a_mapped_breakdown_row_has_added_weight_and_an_unmapped_one_has_none() {
         vec![
             (
                 BreakdownKind::Mapped(BaselineSpendType::P2trKeyPath),
-                Some(3903 - 230)
+                Some(3941 - 230)
             ),
             (
                 BreakdownKind::Unmapped(UnmappedReason::P2trKeyPathAnnex),
@@ -304,7 +303,7 @@ fn a_mapped_breakdown_row_has_added_weight_and_an_unmapped_one_has_none() {
             ),
             (
                 BreakdownKind::Mapped(BaselineSpendType::P2wpkh),
-                Some(3903 - 271)
+                Some(3941 - 271)
             ),
             (
                 BreakdownKind::Mapped(BaselineSpendType::PayToAnchor),
@@ -327,13 +326,13 @@ fn a_mapped_breakdown_row_has_added_weight_and_an_unmapped_one_has_none() {
 fn regimes_sum_fully_mapped_transactions_each_rounded_and_priced_on_its_own() {
     // Per-transaction values are hand-derived in migrate.rs (ML-DSA-44):
     //            (a) WU / vB    (b) WU / vB    (c) WU / vB / pqdata
-    // P2WPKH     4,069 / 1,018  3,263 / 816    1,646 / 412 / 2,423
+    // P2WPKH     4,107 / 1,027  3,301 / 826    1,684 / 421 / 2,423
     // multisig   9,129 / 2,283  7,516 / 1,879  4,283 / 1,071 / 4,846
     // The annex spend is partially mapped, so no regime counts it.
     // Fees at 1.5 sat/vB, each rounded up per transaction:
-    // (a) 1,527 + ceil(3,424.5) = 1,527 + 3,425 = 4,952
-    // (b) 1,224 + ceil(2,818.5) = 1,224 + 2,819 = 4,043
-    // (a) vsize 1,018 + 2,283 = 3,301, where one round-up of 13,198 / 4 gives 3,300.
+    // (a) ceil(1,540.5) + ceil(3,424.5) = 1,541 + 3,425 = 4,966
+    // (b) 1,239 + ceil(2,818.5) = 1,239 + 2,819 = 4,058
+    // (a) vsize 1,027 + 2,283 = 3,310, where one round-up of 13,236 / 4 gives 3,309.
     let rate = FeeRate::parse("1.5").expect("valid rate");
     let lines = vec![
         fixture_hex("p2wpkh"),
@@ -350,9 +349,9 @@ fn regimes_sum_fully_mapped_transactions_each_rounded_and_priced_on_its_own() {
     assert_eq!(
         summary,
         vec![
-            (PricingRegime::Today, 13_198, 3_301, 0, Some(4_952)),
-            (PricingRegime::OneToSix, 10_779, 2_695, 0, Some(4_043)),
-            (PricingRegime::PqdataArea, 5_929, 1_483, 7_269, None),
+            (PricingRegime::Today, 13_236, 3_310, 0, Some(4_966)),
+            (PricingRegime::OneToSix, 10_817, 2_705, 0, Some(4_058)),
+            (PricingRegime::PqdataArea, 5_967, 1_492, 7_269, None),
         ]
     );
 }

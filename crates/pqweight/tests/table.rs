@@ -4,7 +4,9 @@
 
 mod common;
 
-use pqweight::{PricingRegime, RegimeCost, TableRow, TransactionShape, table};
+use pqweight::{
+    PricingRegime, RegimeCost, SignatureSizes, TableRow, TransactionShape, migrate, table,
+};
 
 fn row(inputs: u64, outputs: u64, signer: &str) -> TableRow {
     let shape = TransactionShape { inputs, outputs };
@@ -50,6 +52,66 @@ fn today_counts_every_witness_byte_at_one_weight_unit() {
             max_txs_per_block: 962,
         }
     );
+}
+
+/// A 1-in P2TR key-path transaction with two 34-byte-script outputs, signed
+/// with a 64-byte signature. Contents are filler; only sizes matter.
+fn p2tr_key_path_one_in_two_out() -> Vec<u8> {
+    let mut tx = vec![2, 0, 0, 0, 0x00, 0x01, 1]; // version, marker, flag, input count
+    tx.extend_from_slice(&[0; 36]); // outpoint
+    tx.push(0); // empty scriptSig
+    tx.extend_from_slice(&[0xff; 4]); // sequence
+    tx.push(2); // output count
+    for _ in 0..2 {
+        tx.extend_from_slice(&[0; 8]); // value
+        tx.push(34);
+        tx.extend_from_slice(&[0x51; 34]); // scriptPubKey
+    }
+    tx.extend_from_slice(&[1, 64]); // item count, signature length
+    tx.extend_from_slice(&[0; 64]);
+    tx.extend_from_slice(&[0; 4]); // locktime
+    tx
+}
+
+#[test]
+fn a_real_key_path_transaction_migrates_to_its_table_row_for_every_signer() {
+    // The table prices a synthetic shape and `migrate` a real transaction, but
+    // both spend the same depth-1 P2MR leaf, so they must agree. ML-DSA-44,
+    // 1-in/2-out: non-witness 4 + 1 + 41 + 1 + 2 x 43 + 4 = 137 bytes, 548 WU;
+    // marker and flag 2; witness 3,777. 548 + 2 + 3,777 = 4,327.
+    let tx = p2tr_key_path_one_in_two_out();
+    assert_eq!(
+        row(1, 2, "ML-DSA-44").cost(PricingRegime::Today).weight,
+        4_327
+    );
+
+    let shape = TransactionShape {
+        inputs: 1,
+        outputs: 2,
+    };
+    let rows: Vec<TableRow> = table().into_iter().filter(|r| r.shape == shape).collect();
+    assert_eq!(rows.len(), 9);
+    for row in rows {
+        let sizes = SignatureSizes {
+            signature: row.signer.signature_size,
+            public_key: row.signer.key_push_size,
+        };
+        let migration = migrate(&tx, sizes, &[]).expect("valid transaction");
+        for regime in [
+            PricingRegime::Today,
+            PricingRegime::OneToSix,
+            PricingRegime::PqdataArea,
+        ] {
+            let migrated = migration.regime_weight(regime).expect("fully mapped");
+            let cost = row.cost(regime);
+            assert_eq!(
+                (migrated.weight, migrated.vsize, migrated.pqdata_bytes),
+                (cost.weight, cost.vsize, cost.pqdata_bytes),
+                "{} {regime:?}",
+                row.signer.name
+            );
+        }
+    }
 }
 
 #[test]

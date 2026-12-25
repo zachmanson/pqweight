@@ -224,6 +224,13 @@ def is_strict_der(item: bytes) -> bool:
     return s_len >= 1 and item[1] == r_len + s_len + 4
 
 
+def migrate_wallet_spend(sig: bytes, pk: bytes) -> tuple[bytes, list[bytes]]:
+    """A depth-1 P2MR leaf spend: empty scriptSig, witness `[SIG, leaf, control block]`."""
+    leaf = push(pk) + bytes([OP_CHECKSIG])
+    control_block = b"\xc0" + bytes(32)  # control byte, then one sibling hash
+    return b"", [sig, leaf, control_block]
+
+
 def migrate_multisig(script: bytes, m: int, n: int, sig: bytes, pk: bytes) -> list[bytes]:
     """Witness `[<empty>, SIG × m, script']`; OP_m and OP_n keep their original encoding."""
     ops = script_ops(script)
@@ -282,10 +289,10 @@ def multisig_threshold(spend: dict) -> tuple[int, int]:
 TEMPLATES = {
     "coinbase": lambda script_sig, witness, spend, sig, pk: (script_sig, witness),
     "pay-to-anchor": lambda script_sig, witness, spend, sig, pk: (script_sig, witness),
-    "P2WPKH": lambda script_sig, witness, spend, sig, pk: (script_sig, [sig, pk]),
-    "P2SH-P2WPKH": lambda script_sig, witness, spend, sig, pk: (script_sig, [sig, pk]),
-    "P2TR key-path": lambda script_sig, witness, spend, sig, pk: (script_sig, [sig, pk]),
-    "P2PKH": lambda script_sig, witness, spend, sig, pk: (b"", [sig, pk]),
+    "P2WPKH": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
+    "P2SH-P2WPKH": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
+    "P2TR key-path": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
+    "P2PKH": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
     "P2WSH multisig": lambda script_sig, witness, spend, sig, pk: (
         script_sig,
         migrate_multisig(witness[-1], *multisig_threshold(spend), sig, pk),

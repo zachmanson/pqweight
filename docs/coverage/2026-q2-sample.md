@@ -302,6 +302,24 @@ The P2TR script-path single-key inputs grow 5.21× at ML-DSA-44 (3,777,859 to 19
 
 **No conclusion in this report changes.** The headline ratio moves by less than 0.1%. The Second calculation, with the same rule, finds 0 mismatches on this sample and the Fixtures for all nine signers.
 
+## Wallet spends migrate to a P2MR leaf spend (2026-12-25)
+
+New-key-types ticket 02 (`.scratch/new-key-types/issues/02-wallet-spends-as-p2mr.md`). P2WPKH, P2SH-P2WPKH, P2PKH and P2TR key-path inputs now migrate to a depth-one P2MR leaf spend instead of the `[signature, key]` lower bound. See `2026-09-sample.md` and ADR 0002 for the rule. The sections above are from before this change and stay as they were.
+
+Same ten blocks, `pqweight aggregate --json --blocks` at `d4a6965` (before) and with the change (after). **63,347 inputs** change: 50,217 P2WPKH, 6,581 P2TR key-path, 3,925 P2PKH and 2,624 P2SH-P2WPKH, all in fully mapped transactions. Added weight and fully mapped migrated weight both rise by 63,347 × 38 − 2,624 × 92 = 2,165,778 WU at ML-DSA and Falcon-512, or 63,347 × 36 − 2,624 × 92 = 2,039,084 at SLH-DSA, and migrated weight rises by the same under every Pricing regime. No input changed Baseline spend type, Unmapped reason or Key exposure.
+
+| Parameter set | Added weight before | Added weight after | Fully mapped ratio before | Fully mapped ratio after | Exposed in output share before | Exposed in output share after |
+|---|---|---|---|---|---|---|
+| ML-DSA-44 | 261,344,214 | 263,509,992 | 8.10× (298,155,436 / 36,808,946) | 8.16× (300,321,214 / 36,808,946) | 15.66% | 15.62% |
+| Falcon-512 | 105,054,597 | 107,220,375 | 3.85× (141,865,819) | 3.91× (144,031,597) | 15.79% | 15.70% |
+| SLH-DSA-128s | 557,362,720 | 559,401,804 | 16.14× (594,173,942) | 16.20× (596,213,026) | 15.70% | 15.69% |
+
+Growth per spend type at ML-DSA-44, before and after: P2WPKH 14.38× and 14.52×, P2TR key-path 16.96× and 17.13×, P2PKH 6.61× and 6.67×, P2SH-P2WPKH 10.99× and 10.84×. Pricing regimes at ML-DSA-44, after: (a) 300,321,214, (b) 242,467,112, (c) 126,463,695 WU with the same 173,857,519 pqdata bytes. Blocks needed 75.1 / 60.6 / 31.6, against 74.5 / 60.1 / 31.1 before.
+
+**No conclusion in this report changes**: the ratios rise by about 0.06, as in September. At a 64-byte signature and a 32-byte key the old template put this sample at 0.95× today's weight; it is now 1.00×.
+
+The Second calculation, with the same rule, finds 0 mismatches on this sample and the Fixtures for all nine signers.
+
 ## Assumptions
 
 Same as the September report's Assumptions section, including the P2TR leaf recognition rule added there by ticket 09 (in a P2TR script-path leaf, every 32-byte push directly before `CHECKSIG`, `CHECKSIGVERIFY` or `CHECKSIGADD` is a public key and every 64 or 65-byte stack item is a signature; all other bytes are carried unchanged), plus the census script's own heuristics:
