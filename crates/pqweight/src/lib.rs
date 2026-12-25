@@ -1,4 +1,4 @@
-//! Bitcoin transaction weight, and how it changes under post-quantum signatures.
+//! Bitcoin transaction weight, and how it changes under new signature types.
 
 mod aggregate;
 mod block;
@@ -6,7 +6,7 @@ mod fee;
 mod migration;
 mod move_cost;
 mod parser;
-mod shrincs;
+mod proposal;
 mod snapshot;
 mod table;
 
@@ -24,7 +24,7 @@ pub use move_cost::{
     ExposedType, MOVE_COST_ASSUMPTIONS, MoveCost, MoveCostRow, MoveCostTotals, move_cost,
 };
 pub use parser::ParseError;
-pub use shrincs::Shrincs;
+pub use proposal::ProposalSigner;
 pub use snapshot::{Coin, CoinScript, Snapshot, SnapshotError, SnapshotHeader, read_snapshot};
 pub use table::{
     PQDATA_AREA_BYTES, PricingRegime, RegimeCost, RegimeWeight, Signer, TABLE_FEE_RATE,

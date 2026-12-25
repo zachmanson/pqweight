@@ -27,7 +27,7 @@ jobs:
       - run: cargo test -p pqweight --test signature_sizes -- --ignored
       # Second calculation (ticket 21): rebuilds every mapped input's migrated bytes from
       # docs/migration-templates.md and checks pqweight's migrated weights, on every
-      # Fixture at all six parameter sets. Stdlib-only Python.
+      # Fixture with every named signer. Stdlib-only Python.
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"

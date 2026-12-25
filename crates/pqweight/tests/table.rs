@@ -4,9 +4,7 @@
 
 mod common;
 
-use pqweight::{
-    PricingRegime, RegimeCost, SignatureSizes, TableRow, TransactionShape, migrate, table,
-};
+use pqweight::{PricingRegime, RegimeCost, TableRow, TransactionShape, migrate, table};
 
 fn row(inputs: u64, outputs: u64, signer: &str) -> TableRow {
     let shape = TransactionShape { inputs, outputs };
@@ -90,13 +88,9 @@ fn a_real_key_path_transaction_migrates_to_its_table_row_for_every_signer() {
         outputs: 2,
     };
     let rows: Vec<TableRow> = table().into_iter().filter(|r| r.shape == shape).collect();
-    assert_eq!(rows.len(), 9);
+    assert_eq!(rows.len(), 13);
     for row in rows {
-        let sizes = SignatureSizes {
-            signature: row.signer.signature_size,
-            public_key: row.signer.key_push_size,
-        };
-        let migration = migrate(&tx, sizes, &[]).expect("valid transaction");
+        let migration = migrate(&tx, row.signer.sizes, &[]).expect("valid transaction");
         for regime in [
             PricingRegime::Today,
             PricingRegime::OneToSix,
@@ -165,64 +159,85 @@ fn pqdata_moves_signatures_out_of_the_weight_limit_and_caps_blocks_by_pqdata_byt
 
 #[test]
 fn pqdata_bytes_keep_each_signature_items_length_prefix() {
-    // SHRINCS stateless, 1-in/2-out: the 5,778-byte signature (hash_type
-    // included) leaves the witness with its 3-byte length prefix, and neither
-    // disappears, so the pqdata area holds 5,781 bytes. 10,000,000 / 5,781 =
-    // 1,729 per block; counting the signature alone (5,778) would give 1,730.
+    // SHRINCS stateless, 1-in/2-out: the 5,777-byte signature leaves the
+    // witness with its 3-byte length prefix, and neither disappears, so the
+    // pqdata area holds 5,780 bytes. 10,000,000 / 5,780 = 1,730 per block;
+    // counting the signature alone (5,777) would give 1,731.
     let pqdata = row(1, 2, "SHRINCS stateless").cost(PricingRegime::PqdataArea);
 
-    assert_eq!(pqdata.pqdata_bytes, 5_781);
-    assert_eq!(pqdata.max_txs_per_block, 1_729);
+    assert_eq!(pqdata.pqdata_bytes, 5_780);
+    assert_eq!(pqdata.max_txs_per_block, 1_730);
 }
 
 #[test]
-fn shrincs_rows_push_flag_and_key_and_add_hash_type_to_the_draft_bip_sizes() {
-    // SHRINCS/shrincs-bip at aba7b30 (2026-12-13), SHRINCS.md: public key 48
-    // bytes. Stateful signature 1 + 16 + 1 + (2 + 512 + 16k) for the k-th
-    // signature of an unbalanced tree, k ≤ 8: 548 at k = 1, 612 at k = 5.
-    // Stateless 5,777. The leaf version 0xC2 draft (pqc-workgroup/CHECKSIGMUX
-    // at ae38afd, 2026-12-14) adds 1 byte to each: a flag before the key, so
-    // 49, and a hash_type after the signature, so 549, 613 and 5,778.
-    let sizes: Vec<(u64, u64)> = [
-        "SHRINCS stateful k=1",
-        "SHRINCS stateful k=5",
-        "SHRINCS stateless",
-    ]
-    .into_iter()
-    .map(|name| {
-        let signer = row(1, 1, name).signer;
-        (signer.signature_size, signer.key_push_size)
-    })
-    .collect();
-    assert_eq!(sizes, [(549, 49), (613, 49), (5_778, 49)]);
+fn proposal_signers_weigh_what_their_drafts_sizes_give() {
+    // Overhead and marker 42, 164 per input, 172 per output, plus per input a
+    // depth-1 leaf witness: item count 1 + sig item + leaf item + 34.
+    //   secp256k1       64 / 32:   1 + 65 + 35 + 34 = 135
+    //   P-521           132 / 66:  1 + 133 + 69 + 34 = 237
+    //   SHRINCS k=1     548 / 48:  1 + 551 + 51 + 34 = 637
+    //   SHRINCS k=5     612 / 48:  1 + 615 + 51 + 34 = 701
+    //   stateless       5,777 / 48: 1 + 5,780 + 51 + 34 = 5,866
+    //   P-521 + SHRINCS k=1 679 / 115 (pushed with OP_PUSHDATA1, so the leaf
+    //     is 2 + 115 + 1 = 118): 1 + 682 + 119 + 34 = 836
+    //   P-521 + SHRINCS stateless 5,908 / 115: 1 + 5,911 + 119 + 34 = 6,065
+    // Non-witness and marker: 378 at 1-in/1-out, 550 at 1-in/2-out, 714 at
+    // 2-in/2-out.
+    let expected = [
+        ("secp256k1", [513, 685, 984]),
+        ("P-521", [615, 787, 1_188]),
+        ("SHRINCS stateful k=1", [1_015, 1_187, 1_988]),
+        ("SHRINCS stateful k=5", [1_079, 1_251, 2_116]),
+        ("SHRINCS stateless", [6_244, 6_416, 12_446]),
+        ("P-521 + SHRINCS stateful k=1", [1_214, 1_386, 2_386]),
+        ("P-521 + SHRINCS stateless", [6_443, 6_615, 12_844]),
+    ];
+    for (signer, weights) in expected {
+        let actual = [(1, 1), (1, 2), (2, 2)].map(|(inputs, outputs)| {
+            row(inputs, outputs, signer)
+                .cost(PricingRegime::Today)
+                .weight
+        });
+        assert_eq!(actual, weights, "{signer}");
+    }
+}
 
-    // Stateful k=1, 1-in/2-out, today. Non-witness: 4 + 1 + 41 + 1 + 2 × 43
-    // + 4 = 137 bytes, 548 WU; marker and flag 2. Witness: item count 1, sig
-    // 3 + 549, leaf 1 + (1 + 49 + 1), control block 1 + 33 = 639.
-    // Weight 548 + 2 + 639 = 1,189; vsize 298 (297.25 rounded up); fee 2,980;
-    // 4,000,000 / 1,189 = 3,364 per block.
-    let today = row(1, 2, "SHRINCS stateful k=1").cost(PricingRegime::Today);
-
+#[test]
+fn signers_that_are_not_post_quantum_weigh_the_same_under_every_regime() {
+    // P-521, 1-in/1-out: 615 WU (above), vsize 154 (153.75 rounded up), fee
+    // 1,540, 4,000,000 / 615 = 6,504 per block. The regimes price
+    // post-quantum signatures, and P-521's isn't one, so nothing moves.
+    let p521 = row(1, 1, "P-521");
+    let today = RegimeCost {
+        weight: 615,
+        vsize: 154,
+        fee: Some(1_540),
+        pqdata_bytes: 0,
+        max_txs_per_block: 6_504,
+    };
+    assert_eq!(p521.cost(PricingRegime::Today), today);
+    assert_eq!(p521.cost(PricingRegime::OneToSix), today);
+    // No proposal prices the pqdata area, so (c) never has a fee.
     assert_eq!(
-        today,
-        RegimeCost {
-            weight: 1_189,
-            vsize: 298,
-            fee: Some(2_980),
-            pqdata_bytes: 0,
-            max_txs_per_block: 3_364,
-        }
+        p521.cost(PricingRegime::PqdataArea),
+        RegimeCost { fee: None, ..today }
     );
+
+    let secp256k1 = row(2, 2, "secp256k1");
+    for regime in [PricingRegime::OneToSix, PricingRegime::PqdataArea] {
+        let cost = secp256k1.cost(regime);
+        assert_eq!((cost.weight, cost.pqdata_bytes), (984, 0), "{regime:?}");
+    }
 }
 
 #[test]
-fn shrincs_hash_type_byte_is_priced_with_the_signature() {
-    // Stateful k=1, 1-in/2-out, 1,189 WU today (above). 1:6: 1,189 - 549 +
-    // 4 × 549 / 6 (366) = 1,006. Pqdata area: 1,189 - (3 + 549) = 637, with
-    // the 552 bytes in the area.
-    let one_to_six = row(1, 2, "SHRINCS stateful k=1").cost(PricingRegime::OneToSix);
-    let pqdata = row(1, 2, "SHRINCS stateful k=1").cost(PricingRegime::PqdataArea);
+fn a_p521_and_shrincs_signature_is_one_item_and_gets_the_regime_whole() {
+    // k = 1, 1-in/2-out, 1,386 WU today, one 679-byte signature.
+    // (b) 1,386 - 679 + 4 x 679 / 6 (452.67, so 453) = 1,160.
+    // (c) 1,386 - (3 + 679) = 704, with the 682 bytes in the area.
+    let hybrid = row(1, 2, "P-521 + SHRINCS stateful k=1");
+    let pqdata = hybrid.cost(PricingRegime::PqdataArea);
 
-    assert_eq!(one_to_six.weight, 1_006);
-    assert_eq!((pqdata.weight, pqdata.pqdata_bytes), (637, 552));
+    assert_eq!(hybrid.cost(PricingRegime::OneToSix).weight, 1_160);
+    assert_eq!((pqdata.weight, pqdata.pqdata_bytes), (704, 682));
 }

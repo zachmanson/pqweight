@@ -9,7 +9,7 @@ mod common;
 use common::{der_signature, fixtures_dir};
 use pqweight::{
     BaselineSpendType, BreakdownKind, BreakdownRow, ExposureRow, FeeRate, KeyExposure,
-    ParameterSet, PricingRegime, UnmappedReason, aggregate,
+    ParameterSet, PricingRegime, ProposalSigner, UnmappedReason, aggregate,
 };
 
 /// A one-input, one-output segwit transaction with the given scriptSig and
@@ -372,4 +372,24 @@ fn regime_fees_are_absent_without_a_fee_rate() {
     );
     let regimes = result.regimes.expect("fully mapped");
     assert!(regimes.iter().all(|r| r.fee.is_none()));
+}
+
+#[test]
+fn regimes_leave_signatures_that_are_not_post_quantum_at_full_weight() {
+    // p2wpkh at P-521: 567 WU, 142 vB (hand-derived in migrate.rs), under
+    // every regime.
+    let result = aggregate(
+        vec![fixture_hex("p2wpkh")].into_iter(),
+        ProposalSigner::P521.sizes(),
+        None,
+    );
+    let regimes = result.regimes.expect("fully mapped");
+    for totals in regimes {
+        assert_eq!(
+            (totals.weight, totals.vsize, totals.pqdata_bytes),
+            (567, 142, 0),
+            "{:?}",
+            totals.regime
+        );
+    }
 }

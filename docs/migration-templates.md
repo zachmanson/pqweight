@@ -6,26 +6,44 @@ This doc is the spec both implementations are written from: `crates/pqweight/src
 
 ## Sizes
 
-| Parameter set | `--scheme` | PQ signature | PQ public key |
-|---|---|---|---|
-| ML-DSA-44 | `ml-dsa-44` | 2,420 | 1,312 |
-| ML-DSA-65 | `ml-dsa-65` | 3,309 | 1,952 |
-| ML-DSA-87 | `ml-dsa-87` | 4,627 | 2,592 |
-| Falcon-512 | `falcon-512` | 666 (fixed padded size) | 897 |
-| SLH-DSA-128s | `slh-dsa-128s` | 7,856 | 32 |
-| SLH-DSA-128f | `slh-dsa-128f` | 17,088 | 32 |
-| SHRINCS stateful k=1 | `shrincs-k1` | 549 (548 + `hash_type`) | 49 (`flag \|\| pk`) |
-| SHRINCS stateful k=5 | `shrincs-k5` | 613 (612 + `hash_type`) | 49 (`flag \|\| pk`) |
-| SHRINCS stateless | `shrincs-stateless` | 5,778 (5,777 + `hash_type`) | 49 (`flag \|\| pk`) |
+| Signer | `--scheme` | `SIG` | `PK` (as pushed) | Post-quantum |
+|---|---|---|---|---|
+| secp256k1 | `secp256k1` | 64 | 32 | no |
+| P-521 | `p521` | 132 | 66 | no |
+| SHRINCS stateful k=1 | `shrincs-k1` | 548 | 48 | yes |
+| SHRINCS stateful k=5 | `shrincs-k5` | 612 | 48 | yes |
+| SHRINCS stateless | `shrincs-stateless` | 5,777 | 48 | yes |
+| P-521 + SHRINCS stateful k=1 | `p521-shrincs-k1` | 679 (131 + 548) | 115 (1 + 66 + 48) | yes |
+| P-521 + SHRINCS stateless | `p521-shrincs-stateless` | 5,908 (131 + 5,777) | 115 (1 + 66 + 48) | yes |
+| ML-DSA-44 | `ml-dsa-44` | 2,420 | 1,312 | yes |
+| ML-DSA-65 | `ml-dsa-65` | 3,309 | 1,952 | yes |
+| ML-DSA-87 | `ml-dsa-87` | 4,627 | 2,592 | yes |
+| Falcon-512 | `falcon-512` | 666 (fixed padded size) | 897 | yes |
+| SLH-DSA-128s | `slh-dsa-128s` | 7,856 | 32 | yes |
+| SLH-DSA-128f | `slh-dsa-128f` | 17,088 | 32 | yes |
 
-Sources: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2 (the SHA2 and SHAKE parameter sets have the same sizes), Falcon-512 from the round-3 spec Table 3.3 (`sbytelen`, the padded size; PQClean's unpadded `falcon-512` allows up to 752). All cross-checked against PQClean's `api.h`. SHRINCS from the draft BIP `SHRINCS/shrincs-bip` at commit `aba7b30` (2026-12-13): stateful is 532 + 16k bytes for k ≤ 8, stateless is `SHRINCS_SL_SIGNATURE_SIZE`, and the key is 48. The generic leaf version 0xC2 draft, `pqc-workgroup/CHECKSIGMUX` at commit `ae38afd` (2026-12-14), adds 1 byte to each: a flag before the key and a `hash_type` at the end of every non-empty signature. SHRINCS rows carry both in every template. They come from the leaf format, not from SHRINCS, and no document assigns SHRINCS a flag value yet. SHRINCS rows are Signers, not Parameter sets: a stateful signature grows with k. A size check (`crates/pqweight/tests/signature_sizes.rs`) also measures a real, verified signature and key from every Signer in the table; it covers sizes only, not the templates below, and for SHRINCS not the 2 bytes the leaf format adds.
+The first seven are the **Signers** the two current draft soft forks add; the last six are Parameter sets, which are in neither. Sources:
 
-Below, `SIG` is a PQ signature and `PK` a PQ public key: that many bytes, contents irrelevant. A PQ signature is `SIG` bytes whatever the signature it replaces was (64, 65 or a DER length). No template adds a sighash byte on top of `SIG`; for SHRINCS, `SIG` already includes its one `hash_type` byte.
+- **secp256k1**: BIP 340 (64-byte signature, 32-byte x-only key), which the Hashstone draft `bip-tapscript-c2.md` keeps in leaf version `0xc2`. Hashstone only: Waystone has no secp256k1-alone key.
+- **P-521**: the Hashstone drafts `bip-p521-schnorr.md` (66-byte nonce point and 66-byte scalar; 66-byte packed key) and `bip-tapscript-c2.md`. Waystone's own P-521 key is a 131-byte signature and a 1 + 66 byte key, one byte less and one byte more, so a Wallet spend weighs the same.
+- **SHRINCS**: draft BIP 363. A stateful signature is leaf height 1 + randomizer 16 + leaf index 1 (for k ≤ 8) + an FXMSS signature of `2 + 512 + 16k`, so 532 + 16k; a stateless one is `SHRINCS_SL_SIGNATURE_SIZE`; the key is 48. The stateful size holds for an unbalanced tree that can make at least k + 1 signatures: its last signature sits at the same depth as the one before it, so it is 16 bytes shorter (k = 5 is 596 bytes from a key that can make 5 signatures, 612 from one that can make 6). The key is pushed plain, as in `bip-tapscript-c2.md`.
+- **P-521 + SHRINCS**: Waystone's proposal text (2026-12-17) only; no BIP draft of it was found. One concatenated signature, one concatenated key behind a 1-byte key type. The text gives the P-521 part as 131 bytes and doesn't specify its encoding.
+- **ML-DSA** from FIPS 204 Table 2, **SLH-DSA** from FIPS 205 Table 2 (the SHA2 and SHAKE parameter sets have the same sizes), **Falcon-512** from the round-3 spec Table 3.3 (`sbytelen`, the padded size; PQClean's unpadded `falcon-512` allows up to 752). All cross-checked against PQClean's `api.h`.
+
+The Hashstone drafts are `bitcoin-hashstone/bips` PR #4 at commit `621d3bb8e3ccf8643a1313177a997361cb538d52` (2026-12-22). BIP 363 is `bitcoin/bips` PR #2407 at commit `19e39029f73ff8a1b096ec67798d8d9675955406` (2026-12-18). All of these are drafts that move.
+
+**No `hash_type`.** Both proposals make the signature's trailing `hash_type` byte optional, so no `SIG` has one.
+
+**Post-quantum** is no for secp256k1 and P-521: Shor's algorithm breaks both. A P-521 + SHRINCS signature has a post-quantum part, SHRINCS, so it counts as post-quantum. User-supplied sizes are neither: the tool can't know.
+
+A size check (`crates/pqweight/tests/signature_sizes.rs`) also measures a real, verified signature and key from secp256k1, every SHRINCS Signer and every Parameter set. It covers sizes only, not the templates below, and not P-521 or P-521 + SHRINCS, whose sizes rest on the texts above.
+
+Below, `SIG` is a migrated signature and `PK` a migrated public key: that many bytes, contents irrelevant. A migrated signature is `SIG` bytes whatever the signature it replaces was (64, 65 or a DER length). No template adds a sighash byte on top of `SIG`.
 
 ## Encoding rules
 
 - **Witness**: a compact-size item count, then each item as a compact-size length and its bytes. Compact size is 1 byte below 253, 3 bytes (`fd` + 2) up to 65,535, 5 bytes (`fe` + 4) above.
-- **Push inside a script** (the shortest push): 1 to 75 bytes is one opcode byte; up to 255 is `OP_PUSHDATA1` + 1 length byte; up to 65,535 is `OP_PUSHDATA2` + 2 length bytes. So a `PK` push is `20 <32>` at SLH-DSA-128s and -128f and `4d <2-byte length> <PK>` at ML-DSA and Falcon-512. Every `SIG` in "Sizes" is 253 to 65,535 bytes, so its witness length prefix is 3 bytes; a user-supplied `SIG` below 253 bytes has a 1-byte prefix.
+- **Push inside a script** (the shortest push): 1 to 75 bytes is one opcode byte; up to 255 is `OP_PUSHDATA1` + 1 length byte; up to 65,535 is `OP_PUSHDATA2` + 2 length bytes. So a `PK` push is one opcode byte at secp256k1, P-521, SHRINCS and SLH-DSA (32, 66, 48 and 32 bytes), `4c <1-byte length> <PK>` at P-521 + SHRINCS (115) and `4d <2-byte length> <PK>` at ML-DSA and Falcon-512. A `SIG` witness item has a 1-byte length prefix at secp256k1 and P-521 (64 and 132 bytes) and a 3-byte one at every other Signer; a user-supplied `SIG` follows the same rule.
 - **A script that grows** (multisig, contract, single-key or multi-key leaf) is rebuilt in full first; its length prefix, as a witness item, comes from its new length.
 - **Only the listed bytes change.** Outpoint, sequence, outputs, version and locktime are unchanged.
 
@@ -125,7 +143,9 @@ Today: witness `[stack items…, script]`.
 Figures from the tickets, re-derived from the rules above.
 
 - **P2WPKH, ML-DSA-44** (empty scriptSig, so 41 non-witness bytes): leaf = 3 + 1,312 + 1 = 1,316. Witness = 1 + (3 + 2,420) + (3 + 1,316) + (1 + 33) = 3,777. Template weight = 4 × 41 + 3,777 = 3,941. P2SH-P2WPKH, P2PKH and P2TR key-path inputs come out the same.
-- **P2WPKH, 64-byte signature and 32-byte key**: leaf = 1 + 32 + 1 = 34. Witness = 1 + (1 + 64) + (1 + 34) + (1 + 33) = 135. Template weight = 164 + 135 = 299.
+- **P2WPKH, secp256k1**: leaf = 1 + 32 + 1 = 34. Witness = 1 + (1 + 64) + (1 + 34) + (1 + 33) = 135. Template weight = 164 + 135 = 299.
+- **P2WPKH, P-521**: leaf = 1 + 66 + 1 = 68. Witness = 1 + (1 + 132) + (1 + 68) + (1 + 33) = 237. Template weight = 164 + 237 = 401.
+- **P2WPKH, P-521 + SHRINCS k=1**: leaf = 2 + 115 + 1 = 118. Witness = 1 + (3 + 679) + (1 + 118) + (1 + 33) = 836. Template weight = 164 + 836 = 1,000.
 
 - **P2WSH multisig 2-of-3, ML-DSA-44** (Fixture `p2wsh-multisig`, empty scriptSig, so 41 non-witness bytes): `script'` = 1 + 3 × (3 + 1,312) + 1 + 1 = 3,948 bytes, a 3-byte prefix. Witness = 1 (count) + 1 (empty dummy, length 0) + 2 × (3 + 2,420) + (3 + 3,948) = 8,799. Template weight = 4 × 41 + 8,799 = 8,963.
 - **P2TR script-path single-key, ML-DSA-44** (Fixture `p2tr-scriptpath`, leaf `20<key>ac`, control block 33 bytes, so k = 0): leaf' = 3 + 1,312 + 1 = 1,316. control block' = 1. Witness = 1 + (3 + 2,420) + (3 + 1,316) + (1 + 1) = 3,745.
@@ -136,15 +156,7 @@ The synthetic transactions `pqweight table` prices (ticket 03 of the weight-tabl
 
 ### Signers
 
-The six parameter sets of "Sizes", plus three SHRINCS rows. SHRINCS sizes come from the draft BIP `SHRINCS/shrincs-bip` at commit `aba7b302fbd97059a52f06c3feb2acde9d3f56e0` (2026-12-13), `SHRINCS.md`. The flag and `hash_type` bytes come from `pqc-workgroup/CHECKSIGMUX` at commit `ae38afd094107eb123dd9c947f541d47a7c3be413029e9520d0975c62ff2df18` (2026-12-14), `leaf-version-0xc2.mediawiki`:
-
-| Signer | `SIG` | `KEY` (bytes the leaf pushes) |
-|---|---|---|
-| SHRINCS stateful k=1 | 549 | 49 |
-| SHRINCS stateful k=5 | 613 | 49 |
-| SHRINCS stateless | 5,778 | 49 |
-
-A stateful signature is leaf height 1 + randomizer 16 + leaf index 1 (for k ≤ 8) + an FXMSS signature of `2 + 512 + 16k`, so 532 + 16k; a stateless one is 5,777. The stateful size holds for an unbalanced tree that can make at least k + 1 signatures: its last signature sits at the same depth as the one before it, so it is 16 bytes shorter (k = 5 is 596 bytes from a key that can make 5 signatures, 612 from one that can make 6). `SIG` is that plus the 1-byte `hash_type` leaf version `0xC2` requires as a signature's last byte. The 48-byte public key is pushed as `flag || pk` (49), the algorithm flag that leaf version reads. For the six parameter sets `KEY` is the plain public key, `PK` (no BIP defines a flag byte for them), and `SIG` has no sighash byte, so SHRINCS rows carry 2 bytes the others don't.
+Every Signer of "Sizes", in that order, with its `SIG`. `KEY`, the bytes the leaf pushes, is its `PK`.
 
 ### Byte layout
 
@@ -153,14 +165,16 @@ All sizes in bytes. Compact sizes and pushes follow "Encoding rules".
 - **Overhead**: version 4, input count 1, output count 1, locktime 4 (non-witness); segwit marker and flag 2 (witness).
 - **Output**: value 8, script length 1, 34-byte scriptPubKey (P2MR `OP_2 <32>`, the same size as P2TR). 43, non-witness.
 - **Input**, non-witness: outpoint 36, scriptSig length 1 (empty scriptSig), sequence 4. 41.
-- **PQ input witness**, a depth-1 P2MR leaf spend: `[SIG, leaf, control block]`, where leaf = push(`KEY`) + `OP_CHECKSIG` and the control block is 33 (control byte plus one 32-byte sibling hash). Depth 1 because a realistic output has a second, fallback leaf; a single-leaf output is valid and spends 32 WU cheaper. Witness = 1 (item count) + compact(`SIG`) + `SIG` + compact(leaf) + leaf + 1 + 33.
+- **Migrated input witness**, a depth-1 P2MR leaf spend: `[SIG, leaf, control block]`, where leaf = push(`KEY`) + `OP_CHECKSIG` and the control block is 33 (control byte plus one 32-byte sibling hash). Depth 1 because a realistic output has a second, fallback leaf; a single-leaf output is valid and spends 32 WU cheaper. Witness = 1 (item count) + compact(`SIG`) + `SIG` + compact(leaf) + leaf + 1 + 33.
 - **Baseline**: the same shape with every input a P2TR key-path spend today, witness `[<64>]` = 1 + 1 + 64 = 66. At 1-in/1-out that is 4 × (10 + 41 + 43) + 2 + 66 = 376 + 2 + 66 = 444 WU: the `p2tr-keypath` Fixture's Oracle 396 WU plus 4 × 12 for a 34-byte output instead of its 22-byte one.
 
-Non-witness weight N = 4 × (10 + 41 × inputs + 43 × outputs). Witness W = 2 + inputs × PQ input witness. `S` = inputs × `SIG`, the signature bytes. `P` = inputs × (compact(`SIG`) + `SIG`), the signature items.
+Non-witness weight N = 4 × (10 + 41 × inputs + 43 × outputs). Witness W = 2 + inputs × migrated input witness. `S` = inputs × `SIG`, the signature bytes. `P` = inputs × (compact(`SIG`) + `SIG`), the signature items. For a Signer that is not post-quantum, S = P = 0.
 
 ### Pricing regimes
 
 Every regime other than (a) is a hypothetical from public discussion, not a proposal.
+
+**Which signatures.** (b) and (c) apply to signatures with a post-quantum part. secp256k1 and P-521 signatures stay in the witness at full weight, so those rows weigh the same under all three regimes, with 0 pqdata bytes. A P-521 + SHRINCS signature is one item and gets the regime whole. User-supplied sizes are treated as post-quantum.
 
 | Regime | Weight | Fee at 10 sat/vB | pqdata bytes | Max txs per block |
 |---|---|---|---|---|
@@ -173,11 +187,15 @@ Every regime other than (a) is a hypothetical from public discussion, not a prop
 - **(c)** moves each signature item, its length prefix included, out of the witness into a separate pqdata area that does not count toward 4,000,000 WU. The witness keeps `[leaf, control block]`, so its item count stays 1 byte. The pqdata area holds the items as they left, so pqdata bytes are P: each signature with its length prefix (the area's own encoding isn't specified anywhere; sipa's styled witness keeps the witness encoding, length prefixes included). 10,000,000 bytes per block is ajtowns' sizing. No proposal prices pqdata, so there is no fee. ajtowns' 100 kB per-transaction pqdata cap is never reached (at most 2 × (3 + 17,088) = 34,182).
 - **Ratio** = weight ÷ the baseline's weight (today), as hundredths rounded half up: ⌊(100 × weight + ⌊baseline / 2⌋) / baseline⌋.
 
-Every PQ signature exceeds tapscript's 520-byte stack element limit, so every row assumes a leaf version whose limits admit its sizes. Both SLH-DSA signatures (7,856 and 17,088) also exceed the 6,000-byte limit of leaf version `0xC2`.
+Every signature here except secp256k1's and P-521's exceeds tapscript's 520-byte stack element limit, so those rows assume a leaf version whose limits admit their sizes. Both SLH-DSA signatures (7,856 and 17,088) also exceed the 6,000-byte limit of the Hashstone draft's leaf version `0xc2`.
 
 ### Worked check
 
-ML-DSA-44, 1-in/1-out: N = 4 × (10 + 41 + 43) = 376. Leaf = 3 + 1,312 + 1 = 1,316. PQ input witness = 1 + 3 + 2,420 + 3 + 1,316 + 1 + 33 = 3,777, W = 3,779. (a) 4,155 WU, vsize 1,039, fee 10,390, ratio 9.36, 962 per block. (b) 4,155 − 2,420 + ⌈9,680 / 6⌉ = 1,735 + 1,614 = 3,349. (c) 4,155 − 2,423 = 1,732 WU, pqdata 2,423, min(2,309, 4,127) = 2,309 per block.
+ML-DSA-44, 1-in/1-out: N = 4 × (10 + 41 + 43) = 376. Leaf = 3 + 1,312 + 1 = 1,316. Migrated input witness = 1 + 3 + 2,420 + 3 + 1,316 + 1 + 33 = 3,777, W = 3,779. (a) 4,155 WU, vsize 1,039, fee 10,390, ratio 9.36, 962 per block. (b) 4,155 − 2,420 + ⌈9,680 / 6⌉ = 1,735 + 1,614 = 3,349. (c) 4,155 − 2,423 = 1,732 WU, pqdata 2,423, min(2,309, 4,127) = 2,309 per block.
+
+P-521 + SHRINCS k=1, 1-in/2-out: N = 4 × (10 + 41 + 86) = 548, W = 2 + 836 = 838. (a) 1,386 WU. (b) 1,386 − 679 + ⌈2,716 / 6⌉ = 707 + 453 = 1,160. (c) 1,386 − 682 = 704 WU, pqdata 682.
+
+P-521, 1-in/1-out: N = 376, W = 2 + 237 = 239. 615 WU under (a), (b) and (c), pqdata 0, 6,504 per block.
 
 ## Pricing regimes on migrated transactions
 
@@ -191,7 +209,7 @@ How `migrate` and `aggregate` price a real migrated transaction under each Prici
 - P2WSH and P2SH-P2WSH contract: one per signature it swaps (each strict-DER stack item).
 - Pay-to-anchor, coinbase: none.
 
-`S` = the transaction's signature count × `SIG`. `P` = the witness bytes those items take: compact(`SIG`) + `SIG` each.
+`S` = the transaction's signature count × `SIG`. `P` = the witness bytes those items take: compact(`SIG`) + `SIG` each. At secp256k1 and P-521 no signature is post-quantum, so the count is 0 and every regime gives the migrated weight, with 0 pqdata bytes.
 
 - **(a)** weight = the migrated weight.
 - **(b)** weight = migrated weight − S + ⌈4S / 6⌉, rounded once per transaction.

@@ -139,7 +139,7 @@ fn migrate_command_prints_the_migrated_total_and_assumptions() {
     let text = stdout(&output);
     // Weights hand-derived the same way as
     // pqweight::tests::migrate::p2wpkh_input_is_migrated_to_a_depth_one_p2mr_leaf_spend.
-    // Columns: today, post-quantum.
+    // Columns: today, migrated.
     assert_eq!(row_after(&text, "weight (WU)"), ["437", "4,107"], "{text}");
     assert_eq!(row_after(&text, "vsize (vB)"), ["110", "1,027"], "{text}");
     // 4107 / 437 = 9.40.
@@ -544,11 +544,11 @@ fn migrate_command_names_the_unmapped_reason_of_an_unmapped_input() {
         input_line(&text, 0).contains("unmapped: P2TR key-path with annex"),
         "{text}"
     );
-    // No migrated total, so nothing in the post-quantum column.
+    // No migrated total, so nothing in the migrated column.
     assert_eq!(row_after(&text, "weight (WU)")[1], "-", "{text}");
     assert_eq!(
         text.lines().next(),
-        Some("ml-dsa-44: no post-quantum total, 1 of 1 inputs unmapped"),
+        Some("ml-dsa-44: no migrated total, 1 of 1 inputs unmapped"),
         "{text}"
     );
     let parsed: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
@@ -603,7 +603,7 @@ fn aggregate_command_prints_a_breakdown_by_spend_type_and_unmapped_reason() {
     // Input weights from the library's breakdown test: P2WPKH 271 each (template
     // 3941 each), P2TR key-path with annex 234. 542 / 776 = 69.8%,
     // 234 / 776 = 30.2%.
-    // Columns: inputs, % inputs, today WU, % today, post-quantum WU, added WU,
+    // Columns: inputs, % inputs, today WU, % today, migrated WU, added WU,
     // % added (of all Added weight). 2 x (3941 - 271) = 7340 added.
     assert_eq!(
         row_after(&text, "P2WPKH"),
@@ -696,7 +696,7 @@ fn aggregate_command_tables_have_headers_lined_up_with_their_columns() {
             "% inputs",
             "today WU",
             "% today",
-            "post-quantum WU",
+            "migrated WU",
             "added WU",
             "% added",
         ],
@@ -708,7 +708,7 @@ fn aggregate_command_tables_have_headers_lined_up_with_their_columns() {
         &[
             "mapped",
             "today WU",
-            "post-quantum WU",
+            "migrated WU",
             "added WU",
             "% added",
             "unmapped",
@@ -719,7 +719,7 @@ fn aggregate_command_tables_have_headers_lined_up_with_their_columns() {
         &blocks,
         "block hash",
         "00000000d1145790",
-        &["txs", "today WU", "post-quantum WU", "x limit"],
+        &["txs", "today WU", "migrated WU", "x limit"],
     );
 }
 
@@ -824,7 +824,7 @@ fn aggregate_command_prints_added_weight_by_key_exposure() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
-    // Columns: mapped, today WU, post-quantum WU, added WU, % added (of all
+    // Columns: mapped, today WU, migrated WU, added WU, % added (of all
     // Added weight), unmapped, unmapped WU (their baseline Input weight).
     // P2WPKH: 2 x 271 = 542 today, 2 x 3941 = 7882 migrated, 7340 added: all of it.
     // P2TR key-path with annex: Unmapped, 234.
@@ -1001,6 +1001,7 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
         json,
         serde_json::json!({
             "scheme": "ml-dsa-44",
+            "post_quantum": true,
             "signature_sizes": {"signature": 2420, "public_key": 1312},
             "fee_rate": 1.5,
             "counts": {"parsed": 3, "fully_mapped": 2, "partially_mapped": 1,
@@ -1421,8 +1422,8 @@ fn every_scheme_name_is_accepted_and_echoed_back() {
     let fx = p2wpkh_fixture();
     let stdin = format!("{}\n", fx.hex);
 
-    let shrincs = SHRINCS_SCHEMES.map(|(scheme, _)| scheme);
-    for scheme in SCHEMES.into_iter().chain(shrincs) {
+    let proposals = PROPOSAL_SCHEMES.map(|(scheme, ..)| scheme);
+    for scheme in PARAMETER_SETS.into_iter().chain(proposals) {
         let output = run(&["aggregate", "--scheme", scheme, "--json"], Some(&stdin));
         assert!(output.status.success(), "{scheme}: {}", stderr(&output));
         let json: serde_json::Value = serde_json::from_str(&stdout(&output)).expect("valid JSON");
@@ -1441,9 +1442,16 @@ fn table_json_has_every_shape_and_signer_under_all_three_regimes() {
     );
     let json: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
     let rows = json["rows"].as_array().unwrap();
-    // 3 shapes × 9 signers (6 parameter sets, 3 SHRINCS).
-    assert_eq!(rows.len(), 27);
-    let first = &rows[0];
+    // 3 shapes × 13 signers (7 from the proposals, 6 parameter sets).
+    assert_eq!(rows.len(), 39);
+    let not_post_quantum: Vec<&str> = rows[..13]
+        .iter()
+        .filter(|row| row["post_quantum"] == false)
+        .map(|row| row["signer"].as_str().unwrap())
+        .collect();
+    assert_eq!(not_post_quantum, ["secp256k1", "P-521"]);
+    let first = &rows[7];
+    assert_eq!(first["post_quantum"], true);
     assert_eq!(
         first["shape"],
         serde_json::json!({"inputs": 1, "outputs": 1})
@@ -1476,13 +1484,7 @@ fn table_command_prints_aligned_columns_with_every_row_and_the_footnotes() {
 
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
-    // Footnote 3's `flag || pk` is the only `|` allowed: no table syntax.
-    assert!(
-        !text
-            .lines()
-            .any(|line| line.contains(" | ") || line.contains("|---")),
-        "markdown table syntax in:\n{text}"
-    );
+    assert!(!text.contains('|'), "markdown table syntax in:\n{text}");
     assert!(!text.contains('#'), "markdown heading in:\n{text}");
     // Each regime's table starts at its "(a)"/"(b)"/"(c)" heading line.
     let sections: Vec<&str> = text.split("\n(").skip(1).collect();
@@ -1504,16 +1506,22 @@ fn table_command_prints_aligned_columns_with_every_row_and_the_footnotes() {
         let line = line.trim_start();
         line.starts_with("1-in") || line.starts_with("2-in")
     });
-    // 27 rows in each of the three regime tables.
-    assert_eq!(table_rows.count(), 3 * 27, "{text}");
+    // 39 rows in each of the three regime tables.
+    assert_eq!(table_rows.count(), 3 * 39, "{text}");
+    // secp256k1 and P-521 alone are marked, in every shape and regime.
+    for signer in ["secp256k1", "P-521"] {
+        let marked = format!("-out  {signer} (not post-quantum)  ");
+        assert_eq!(text.matches(&marked).count(), 9, "{signer}:\n{text}");
+    }
     for footnote in [
         "ajtowns",
         "sipa",
         "520",
         "6,000",
         "100 kB",
-        "aba7b30",
-        "ae38afd",
+        "19e3902",
+        "621d3bb",
+        "Waystone",
         "hash_type",
         "Both SLH-DSA signatures",
         "UXMSS",
@@ -1587,8 +1595,61 @@ fn aggregate_command_prints_a_row_per_pricing_regime() {
     );
 }
 
+/// The first column of the comparison under its header, in order.
+const COMPARISON: [&str; 14] = [
+    "today",
+    "secp256k1 (not post-quantum)",
+    "p521 (not post-quantum)",
+    "shrincs-k1",
+    "shrincs-stateless",
+    "p521-shrincs-k1",
+    "p521-shrincs-stateless",
+    "not in a current proposal",
+    "ml-dsa-44",
+    "ml-dsa-65",
+    "ml-dsa-87",
+    "falcon-512",
+    "slh-dsa-128s",
+    "slh-dsa-128f",
+];
+
+/// The first column of the comparison's rows, below the header and up to the
+/// blank line that ends them.
+fn comparison_labels(text: &str) -> Vec<&str> {
+    text.lines()
+        .skip_while(|line| !line.contains("weight (WU)"))
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .map(|line| line.split("  ").next().unwrap())
+        .collect()
+}
+
+/// `scheme` as human output prints it.
+fn label(scheme: &str) -> String {
+    match scheme {
+        "secp256k1" | "p521" => format!("{scheme} (not post-quantum)"),
+        _ => scheme.to_string(),
+    }
+}
+
+/// Every scheme the comparison has a row for.
+const COMPARED: [&str; 12] = [
+    "secp256k1",
+    "p521",
+    "shrincs-k1",
+    "shrincs-stateless",
+    "p521-shrincs-k1",
+    "p521-shrincs-stateless",
+    "ml-dsa-44",
+    "ml-dsa-65",
+    "ml-dsa-87",
+    "falcon-512",
+    "slh-dsa-128s",
+    "slh-dsa-128f",
+];
+
 /// Every Parameter set `--scheme` accepts.
-const SCHEMES: [&str; 6] = [
+const PARAMETER_SETS: [&str; 6] = [
     "ml-dsa-44",
     "ml-dsa-65",
     "ml-dsa-87",
@@ -1605,7 +1666,7 @@ fn number(cell: &str) -> u64 {
 }
 
 #[test]
-fn bare_hex_compares_every_parameter_set_with_the_numbers_migrate_reports() {
+fn bare_hex_compares_every_proposed_key_type_then_the_parameter_sets() {
     let fx = p2wpkh_fixture();
 
     let output = run(&["--fee-rate", "10", &fx.hex], None);
@@ -1624,7 +1685,8 @@ fn bare_hex_compares_every_parameter_set_with_the_numbers_migrate_reports() {
         (fx.weight, fx.vsize, "1.0x", fx.vsize * 10),
         "{text}"
     );
-    for scheme in SCHEMES {
+    assert_eq!(comparison_labels(&text), COMPARISON, "{text}");
+    for scheme in COMPARED {
         let json = run(
             &[
                 "migrate",
@@ -1643,11 +1705,11 @@ fn bare_hex_compares_every_parameter_set_with_the_numbers_migrate_reports() {
         let summary_ratio = human
             .lines()
             .next()
-            .and_then(|line| line.strip_prefix(&format!("{scheme}: ")))
+            .and_then(|line| line.strip_prefix(&format!("{}: ", label(scheme))))
             .and_then(|rest| rest.strip_suffix(" the weight"))
             .unwrap_or_else(|| panic!("unexpected summary in:\n{human}"));
 
-        let row = row_after(&text, scheme);
+        let row = row_after(&text, &label(scheme));
         assert_eq!(
             (number(row[0]), number(row[1]), row[2], number(row[3])),
             (
@@ -1673,7 +1735,7 @@ fn bare_hex_on_a_partially_mapped_transaction_prints_added_weight_of_the_mapped_
     let text = stdout(&output);
     assert_eq!(
         text.lines().next(),
-        Some("no post-quantum total: 1 of 2 inputs unmapped (bare multisig)"),
+        Some("no migrated total: 1 of 2 inputs unmapped (bare multisig)"),
         "{text}"
     );
     assert!(
@@ -1681,22 +1743,26 @@ fn bare_hex_on_a_partially_mapped_transaction_prints_added_weight_of_the_mapped_
         "{text}"
     );
     assert!(!text.contains("sat"), "no fee column:\n{text}");
-    for scheme in SCHEMES {
+    assert_eq!(comparison_labels(&text), COMPARISON[1..], "{text}");
+    for scheme in COMPARED {
         let json = run(&["migrate", "--scheme", scheme, "--json", &fx.hex], None);
         let json: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
-        let added: u64 = json["inputs"]
+        let added: i64 = json["inputs"]
             .as_array()
             .unwrap()
             .iter()
             .filter(|input| input["status"] == "mapped")
             .map(|input| {
-                input["template_weight"].as_u64().unwrap()
-                    - input["baseline_weight"].as_u64().unwrap()
+                input["template_weight"].as_i64().unwrap()
+                    - input["baseline_weight"].as_i64().unwrap()
             })
             .sum();
 
-        let row = row_after(&text, scheme);
-        assert_eq!(number(row[0]), added, "{scheme} in:\n{text}");
+        let row = row_after(&text, &label(scheme));
+        let shown: i64 = row[0].replace(',', "").parse().unwrap();
+        // Negative for secp256k1 and P-521: the mapped input is a P2PKH one,
+        // whose signature and key move from the scriptSig to the witness.
+        assert_eq!(shown, added, "{scheme} in:\n{text}");
     }
 }
 
@@ -1710,7 +1776,7 @@ fn bare_hex_with_no_mapped_input_explains_why_and_prints_no_added_weight() {
     let text = stdout(&output);
     assert_eq!(
         text.lines().next(),
-        Some("no post-quantum total: 1 of 1 inputs unmapped (P2PK)"),
+        Some("no migrated total: 1 of 1 inputs unmapped (P2PK)"),
         "{text}"
     );
     assert!(
@@ -1999,6 +2065,8 @@ fn migrate_json_with_ml_dsa_44_sizes_given_by_hand_differs_only_in_scheme_and_as
         .expect("the user-supplied line");
     assumptions.remove(position);
     custom["scheme"] = builtin["scheme"].clone();
+    assert_eq!(custom["post_quantum"], serde_json::Value::Null);
+    custom["post_quantum"] = builtin["post_quantum"].clone();
     assert_eq!(custom, builtin);
 }
 
@@ -2076,24 +2144,32 @@ zz
         Some(&lines),
     );
 
-    // Human: the built-in output, then the user-supplied line.
+    // Human: the built-in output with its own name, then the user-supplied line.
     assert!(custom.status.success(), "{}", stderr(&custom));
+    let custom = stdout(&custom);
+    let builtin = stdout(&builtin);
+    let (custom_name, custom_rest) = custom.split_once('\n').unwrap();
+    let (builtin_name, builtin_rest) = builtin.split_once('\n').unwrap();
+    assert_eq!(custom_name, "scheme: custom (2420 B sig, 1312 B pk)");
+    assert_eq!(builtin_name, "scheme: ml-dsa-44");
     assert_eq!(
-        stdout(&custom),
+        custom_rest,
         format!(
             "{}
 assumptions
   - {CUSTOM_ML_DSA_44_ASSUMPTION}
 ",
-            stdout(&builtin).trim_end()
+            builtin_rest.trim_end()
         )
     );
-    // JSON: only the scheme differs.
+    // JSON: only the scheme and whether it is post-quantum differ.
     assert!(custom_json.status.success(), "{}", stderr(&custom_json));
     let mut custom_json: serde_json::Value = serde_json::from_str(&stdout(&custom_json)).unwrap();
     let builtin_json: serde_json::Value = serde_json::from_str(&stdout(&builtin_json)).unwrap();
     assert_eq!(custom_json["scheme"], "custom");
     custom_json["scheme"] = "ml-dsa-44".into();
+    assert_eq!(custom_json["post_quantum"], serde_json::Value::Null);
+    custom_json["post_quantum"] = true.into();
     assert_eq!(custom_json, builtin_json);
 }
 
@@ -2240,14 +2316,13 @@ fn custom_sizes_at_falcon_512_sizes_never_get_the_falcon_padding_line() {
     assert!(!text.contains("Falcon-512 signatures are padded"), "{text}");
 }
 
-/// SHRINCS stateful at k=1 (548-byte signature plus its sighash byte, 48-byte
-/// key plus its flag byte), the README's example of user-supplied sizes.
-const SHRINCS_K1: [&str; 4] = ["--sig-bytes", "549", "--pk-bytes", "49"];
-const SHRINCS_K1_LABEL: &str = "custom (549 B sig, 49 B pk)";
-const SHRINCS_K1_ASSUMPTION: &str = "signature size 549 bytes and public key size 49 bytes are user-supplied, not taken from any spec";
+/// SHRINCS stateful at k=1, the README's example of user-supplied sizes.
+const SHRINCS_K1: [&str; 4] = ["--sig-bytes", "548", "--pk-bytes", "48"];
+const SHRINCS_K1_LABEL: &str = "custom (548 B sig, 48 B pk)";
+const SHRINCS_K1_ASSUMPTION: &str = "signature size 548 bytes and public key size 48 bytes are user-supplied, not taken from any spec";
 
 #[test]
-fn bare_hex_with_custom_sizes_adds_a_seventh_row_with_the_numbers_migrate_reports() {
+fn bare_hex_with_custom_sizes_adds_a_last_row_with_the_numbers_migrate_reports() {
     let fx = p2wpkh_fixture();
     let sizes = SHRINCS_K1;
 
@@ -2275,21 +2350,15 @@ fn bare_hex_with_custom_sizes_adds_a_seventh_row_with_the_numbers_migrate_report
         ),
         "{text}"
     );
-    // today, the six Parameter sets, then the custom row last.
-    let labels: Vec<&str> = text
-        .lines()
-        .filter(|line| {
-            line.starts_with("today")
-                || line.starts_with("custom")
-                || SCHEMES.iter().any(|scheme| line.starts_with(scheme))
-        })
-        .collect();
-    assert_eq!(labels.len(), 8, "{text}");
-    assert!(labels[7].starts_with(SHRINCS_K1_LABEL), "{text}");
+    // After every other row, under its own heading: the tool can't say
+    // whether a proposal has these sizes.
+    let mut expected = COMPARISON.to_vec();
+    expected.extend(["user-supplied", SHRINCS_K1_LABEL]);
+    assert_eq!(comparison_labels(&text), expected, "{text}");
     // The user-supplied line once, below the table.
     assert_eq!(text.matches(SHRINCS_K1_ASSUMPTION).count(), 1, "{text}");
     assert!(
-        text.find(SHRINCS_K1_ASSUMPTION) > text.find(labels[7]),
+        text.find(SHRINCS_K1_ASSUMPTION) > text.find(SHRINCS_K1_LABEL),
         "{text}"
     );
 }
@@ -2352,21 +2421,24 @@ fn help_shows_custom_sizes_on_the_front_door_and_that_they_add_a_row() {
     assert!(text.contains("adds a row"), "{text}");
 }
 
-/// Each SHRINCS `--scheme` name and the sizes it stands for: the draft BIP's
-/// stateful k=1, k=5 and stateless signatures (548, 612 and 5,777) with their
-/// `hash_type` byte, key pushed as `flag || pk`.
-const SHRINCS_SCHEMES: [(&str, &str); 3] = [
-    ("shrincs-k1", "549"),
-    ("shrincs-k5", "613"),
-    ("shrincs-stateless", "5778"),
+/// Each proposal `--scheme` name, its signature and key bytes as pushed, and
+/// whether it is post-quantum. From the new-key-types spec, decisions 4 and 5.
+const PROPOSAL_SCHEMES: [(&str, &str, &str, bool); 7] = [
+    ("secp256k1", "64", "32", false),
+    ("p521", "132", "66", false),
+    ("shrincs-k1", "548", "48", true),
+    ("shrincs-k5", "612", "48", true),
+    ("shrincs-stateless", "5777", "48", true),
+    ("p521-shrincs-k1", "679", "115", true),
+    ("p521-shrincs-stateless", "5908", "115", true),
 ];
 
 #[test]
-fn migrate_with_a_shrincs_scheme_gives_the_weights_of_its_sizes() {
+fn migrate_with_a_proposal_scheme_gives_the_weights_of_its_sizes() {
     let fx = fixture("bare-multisig");
     let p2wpkh = p2wpkh_fixture();
 
-    for (scheme, signature) in SHRINCS_SCHEMES {
+    for (scheme, signature, public_key, post_quantum) in PROPOSAL_SCHEMES {
         for hex in [&p2wpkh.hex, &fx.hex] {
             let named = run(
                 &[
@@ -2386,7 +2458,7 @@ fn migrate_with_a_shrincs_scheme_gives_the_weights_of_its_sizes() {
                     "--sig-bytes",
                     signature,
                     "--pk-bytes",
-                    "49",
+                    public_key,
                     "--fee-rate",
                     "10",
                     "--json",
@@ -2398,82 +2470,160 @@ fn migrate_with_a_shrincs_scheme_gives_the_weights_of_its_sizes() {
             let named: serde_json::Value = serde_json::from_str(&stdout(&named)).unwrap();
             let custom: serde_json::Value = serde_json::from_str(&stdout(&custom)).unwrap();
             assert_eq!(named["scheme"], scheme);
-            for field in [
-                "signature_sizes",
-                "inputs",
-                "baseline",
-                "migrated",
-                "regimes",
-                "fee",
-            ] {
+            for field in ["signature_sizes", "inputs", "baseline", "migrated", "fee"] {
                 assert_eq!(named[field], custom[field], "{scheme} {field}");
+            }
+            assert_eq!(named["post_quantum"], post_quantum, "{scheme}");
+            assert_eq!(custom["post_quantum"], serde_json::Value::Null);
+            // User-supplied sizes are priced as post-quantum ones.
+            if post_quantum {
+                assert_eq!(named["regimes"], custom["regimes"], "{scheme}");
             }
         }
 
         let text = stdout(&run(&["migrate", "--scheme", scheme, &p2wpkh.hex], None));
-        assert!(text.starts_with(&format!("{scheme}: ")), "{text}");
+        assert!(text.starts_with(&format!("{}: ", label(scheme))), "{text}");
         // The front door with --scheme is migrate.
         let front_door = stdout(&run(&["--scheme", scheme, &p2wpkh.hex], None));
         assert_eq!(front_door, text);
     }
 }
 
-const SHRINCS_SOURCE_ASSUMPTION: &str = "SHRINCS sizes are from the draft BIP SHRINCS/shrincs-bip at commit aba7b30 (2026-12-13); the draft may change";
-const SHRINCS_LEAF_ASSUMPTION: &str = "every SHRINCS public key is pushed as flag || pubkey (49 bytes) and every SHRINCS signature carries 1 hash_type byte at its end, in every template; both bytes come from the leaf version 0xC2 draft pqc-workgroup/CHECKSIGMUX at commit ae38afd (2026-12-14), not from SHRINCS, and no document assigns SHRINCS a flag value yet";
+const SHRINCS_SOURCE: &str =
+    "SHRINCS sizes are from draft BIP 363 (bitcoin/bips PR #2407 at commit 19e3902, 2026-12-18)";
+const HASHSTONE_COMMIT: &str = "bitcoin-hashstone/bips PR #4 at commit 621d3bb, 2026-12-22";
+const NO_HASH_TYPE: &str =
+    "no signature carries a hash_type byte, which both current proposals make optional";
 const SHRINCS_STATEFUL_ASSUMPTION: &str = "every key makes its k-th signature (k = {k}), and a stateful SHRINCS signature grows 16 bytes per earlier signature; this assumes an unbalanced tree that can make at least {min_signatures} signatures, because a key's last signature is the same size as the one before it";
 
 #[test]
-fn migrate_with_a_shrincs_scheme_states_where_its_sizes_come_from() {
+fn migrate_with_a_proposal_scheme_states_where_its_sizes_come_from() {
     let fx = p2wpkh_fixture();
-
-    for (scheme, k) in [
-        ("shrincs-k1", Some(1)),
-        ("shrincs-k5", Some(5)),
-        ("shrincs-stateless", None),
-    ] {
+    let k = |k: u64| {
+        SHRINCS_STATEFUL_ASSUMPTION
+            .replace("{k}", &k.to_string())
+            .replace("{min_signatures}", &(k + 1).to_string())
+    };
+    let (k1, k5) = (k(1), k(5));
+    let waystone = "from Waystone's proposal text (2026-12-17) only";
+    // What each scheme's assumption lines must say, then must not.
+    let cases: [(&str, &[&str], &[&str]); 7] = [
+        (
+            "secp256k1",
+            &[HASHSTONE_COMMIT, "BIP 340", "secp256k1 is not post-quantum"],
+            &["SHRINCS", "Waystone"],
+        ),
+        (
+            "p521",
+            &[
+                HASHSTONE_COMMIT,
+                "P-521 is not post-quantum",
+                // The other proposal's encoding, and why it doesn't matter.
+                "Waystone's own P-521 key is 131 and 67 bytes, the same weight in a wallet spend",
+            ],
+            &["SHRINCS"],
+        ),
+        (
+            "shrincs-k1",
+            &[SHRINCS_SOURCE, HASHSTONE_COMMIT, &k1],
+            &["P-521", "Waystone"],
+        ),
+        ("shrincs-k5", &[SHRINCS_SOURCE, HASHSTONE_COMMIT, &k5], &[]),
+        (
+            "shrincs-stateless",
+            &[SHRINCS_SOURCE, HASHSTONE_COMMIT],
+            &["k-th signature"],
+        ),
+        (
+            "p521-shrincs-k1",
+            &[SHRINCS_SOURCE, waystone, "131 + 548", "1 + 66 + 48", &k1],
+            &["not post-quantum", "Hashstone"],
+        ),
+        (
+            "p521-shrincs-stateless",
+            &[SHRINCS_SOURCE, waystone, "131 + 5,777", "1 + 66 + 48"],
+            &["k-th signature", "not post-quantum"],
+        ),
+    ];
+    for (scheme, stated, absent) in cases {
         let text = stdout(&run(&["migrate", "--scheme", scheme, &fx.hex], None));
         let json = stdout(&run(
             &["migrate", "--scheme", scheme, "--json", &fx.hex],
             None,
         ));
         let json: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let listed: Vec<&str> = json["assumptions"]
+        let lines = json["assumptions"]
             .as_array()
             .unwrap()
             .iter()
             .map(|line| line.as_str().unwrap())
-            .collect();
+            .collect::<Vec<_>>()
+            .join("\n");
 
-        let stateful = k.map(|k| {
-            SHRINCS_STATEFUL_ASSUMPTION
-                .replace("{k}", &k.to_string())
-                .replace("{min_signatures}", &(k + 1).to_string())
-        });
-        let mut expected = vec![SHRINCS_SOURCE_ASSUMPTION, SHRINCS_LEAF_ASSUMPTION];
-        expected.extend(stateful.as_deref());
-        for line in &expected {
-            assert_eq!(text.matches(line).count(), 1, "{scheme}: {text}");
-            assert!(listed.contains(line), "{scheme}: {listed:?}");
+        for part in stated.iter().chain([&NO_HASH_TYPE]) {
+            assert_eq!(text.matches(part).count(), 1, "{scheme} {part:?}: {text}");
+            assert_eq!(lines.matches(part).count(), 1, "{scheme} {part:?}: {lines}");
         }
-        if k.is_none() {
-            assert!(!text.contains("k-th signature"), "{text}");
+        for part in absent
+            .iter()
+            .chain(&["Falcon-512 signatures are padded", "user-supplied"])
+        {
+            assert!(!lines.contains(part), "{scheme} {part:?}: {lines}");
         }
-        assert!(!text.contains("Falcon-512 signatures are padded"), "{text}");
-        assert!(!text.contains("user-supplied"), "{text}");
     }
 }
 
 #[test]
-fn an_unknown_scheme_lists_the_shrincs_names_but_the_comparison_leaves_them_out() {
+fn an_unknown_scheme_lists_every_name_but_the_comparison_leaves_shrincs_k5_out() {
     let fx = p2wpkh_fixture();
 
     let unknown = stderr(&run(&["migrate", "--scheme", "shrincs", &fx.hex], None));
     let comparison = stdout(&run(&[&fx.hex], None));
 
     assert!(
-        unknown.ends_with("slh-dsa-128f, shrincs-k1, shrincs-k5, shrincs-stateless\n"),
+        unknown.ends_with(
+            "expected one of secp256k1, p521, shrincs-k1, shrincs-k5, shrincs-stateless, p521-shrincs-k1, p521-shrincs-stateless, ml-dsa-44, ml-dsa-65, ml-dsa-87, falcon-512, slh-dsa-128s, slh-dsa-128f\n"
+        ),
         "{unknown}"
     );
-    assert!(!comparison.contains("shrincs"), "{comparison}");
-    assert!(!comparison.contains("SHRINCS"), "{comparison}");
+    assert!(!comparison.contains("shrincs-k5"), "{comparison}");
+}
+
+#[test]
+fn aggregate_names_its_scheme_and_marks_it_when_it_is_not_post_quantum() {
+    let stdin = format!("{}\n", p2wpkh_fixture().hex);
+
+    for (scheme, .., post_quantum) in PROPOSAL_SCHEMES {
+        let text = stdout(&run(&["aggregate", "--scheme", scheme], Some(&stdin)));
+        let json = run(&["aggregate", "--scheme", scheme, "--json"], Some(&stdin));
+        let json: serde_json::Value = serde_json::from_str(&stdout(&json)).unwrap();
+
+        let first = text.lines().next().unwrap();
+        assert_eq!(first, format!("scheme: {}", label(scheme)));
+        assert_eq!(first.contains("not post-quantum"), !post_quantum);
+        assert_eq!(json["post_quantum"], post_quantum, "{scheme}");
+    }
+}
+
+#[test]
+fn a_partially_mapped_migrate_still_marks_a_scheme_that_is_not_post_quantum() {
+    let fx = fixture("bare-multisig");
+
+    let text = stdout(&run(&["migrate", "--scheme", "p521", &fx.hex], None));
+
+    assert_eq!(
+        text.lines().next(),
+        Some("p521 (not post-quantum): no migrated total, 1 of 2 inputs unmapped"),
+        "{text}"
+    );
+}
+
+#[test]
+fn help_lists_every_scheme_name() {
+    let text = stdout(&run(&["--help"], None));
+
+    let proposals = PROPOSAL_SCHEMES.map(|(scheme, ..)| scheme);
+    for scheme in PARAMETER_SETS.into_iter().chain(proposals) {
+        assert!(text.contains(&label(scheme)), "{scheme}: {text}");
+    }
 }

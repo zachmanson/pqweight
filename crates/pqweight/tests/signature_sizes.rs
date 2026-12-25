@@ -1,5 +1,8 @@
-//! Size check: a real signature from every signer, verified and then measured,
+//! Size check: a real signature from each signer, verified and then measured,
 //! against the sizes pqweight cites from the specs.
+//!
+//! Not covered: P-521 and P-521 + SHRINCS, whose sizes rest on the proposals'
+//! texts alone.
 //!
 //! It covers sizes only. It says nothing about whether the Migration templates
 //! that use those sizes are right.
@@ -9,25 +12,46 @@
 
 use std::convert::Infallible;
 
+use bitcoin::secp256k1::{Keypair, Message, Secp256k1};
 use fn_dsa::{
     DOMAIN_NONE, FN_DSA_LOGN_512, HASH_ID_RAW, KeyPairGenerator, KeyPairGenerator512, SigningKey,
     SigningKey512, VerifyingKey, VerifyingKey512,
 };
 use ml_dsa::{MlDsa44, MlDsa65, MlDsa87, MlDsaParams};
-use pqweight::{ParameterSet, Shrincs, SignatureSizes};
+use pqweight::{ParameterSet, ProposalSigner, SignatureSizes};
 use shrincs::TreeStructure;
-use slh_dsa::signature::{Keypair, Signer, Verifier, rand_core};
+use slh_dsa::signature::{Keypair as _, Signer, Verifier, rand_core};
 use slh_dsa::{Sha2_128f, Sha2_128s};
 
 const MESSAGE: &[u8] = b"pqweight size check";
 
-/// **Signature sizes** of a signature and public key that go on-chain as their
-/// library serializes them.
-fn measured(signature: &[u8], public_key: &[u8]) -> SignatureSizes {
-    SignatureSizes {
-        signature: signature.len() as u64,
-        public_key: public_key.len() as u64,
-    }
+/// The bytes of a signature and of a public key, in that order.
+type Bytes = (u64, u64);
+
+/// The sizes of a signature and public key that go on-chain as their library
+/// serializes them.
+fn measured(signature: &[u8], public_key: &[u8]) -> Bytes {
+    (signature.len() as u64, public_key.len() as u64)
+}
+
+/// The sizes pqweight cites.
+fn cited(sizes: SignatureSizes) -> Bytes {
+    (sizes.signature, sizes.public_key)
+}
+
+#[test]
+fn a_real_bip340_signature_and_key_have_the_cited_secp256k1_sizes() {
+    let secp = Secp256k1::new();
+    let key = Keypair::from_seckey_slice(&secp, &[7; 32]).unwrap();
+    let (public_key, _) = key.x_only_public_key();
+    let message = Message::from_digest([7; 32]);
+    let signature = secp.sign_schnorr_no_aux_rand(&message, &key);
+    secp.verify_schnorr(&signature, &message, &public_key)
+        .unwrap();
+    assert_eq!(
+        measured(&signature.serialize(), &public_key.serialize()),
+        cited(ProposalSigner::Secp256k1.sizes())
+    );
 }
 
 /// `SplitMix64` from a fixed seed, so a failure reproduces. It is not secure, and
@@ -96,7 +120,7 @@ impl fn_dsa::RngCore for FixedRng {
 
 impl fn_dsa::CryptoRng for FixedRng {}
 
-fn ml_dsa_sizes<P: MlDsaParams>() -> SignatureSizes {
+fn ml_dsa_sizes<P: MlDsaParams>() -> Bytes {
     let key = ml_dsa::SigningKey::<P>::from_seed(&[7; 32].into());
     let public_key = key.verifying_key();
     let signature: ml_dsa::Signature<P> = key.sign(MESSAGE);
@@ -106,21 +130,30 @@ fn ml_dsa_sizes<P: MlDsaParams>() -> SignatureSizes {
 
 #[test]
 fn a_real_ml_dsa_44_signature_and_key_have_the_cited_sizes() {
-    assert_eq!(ml_dsa_sizes::<MlDsa44>(), ParameterSet::MlDsa44.sizes());
+    assert_eq!(
+        ml_dsa_sizes::<MlDsa44>(),
+        cited(ParameterSet::MlDsa44.sizes())
+    );
 }
 
 #[test]
 fn a_real_ml_dsa_65_signature_and_key_have_the_cited_sizes() {
-    assert_eq!(ml_dsa_sizes::<MlDsa65>(), ParameterSet::MlDsa65.sizes());
+    assert_eq!(
+        ml_dsa_sizes::<MlDsa65>(),
+        cited(ParameterSet::MlDsa65.sizes())
+    );
 }
 
 #[test]
 fn a_real_ml_dsa_87_signature_and_key_have_the_cited_sizes() {
-    assert_eq!(ml_dsa_sizes::<MlDsa87>(), ParameterSet::MlDsa87.sizes());
+    assert_eq!(
+        ml_dsa_sizes::<MlDsa87>(),
+        cited(ParameterSet::MlDsa87.sizes())
+    );
 }
 
 /// SHA2 only: the SHAKE parameter sets have the same sizes.
-fn slh_dsa_sizes<P: slh_dsa::ParameterSet>() -> SignatureSizes {
+fn slh_dsa_sizes<P: slh_dsa::ParameterSet>() -> Bytes {
     let key = slh_dsa::SigningKey::<P>::new(&mut FixedRng(7));
     let public_key = key.verifying_key();
     let signature: slh_dsa::Signature<P> = key.sign(MESSAGE);
@@ -133,7 +166,7 @@ fn slh_dsa_sizes<P: slh_dsa::ParameterSet>() -> SignatureSizes {
 fn a_real_slh_dsa_128s_signature_and_key_have_the_cited_sizes() {
     assert_eq!(
         slh_dsa_sizes::<Sha2_128s>(),
-        ParameterSet::SlhDsa128s.sizes()
+        cited(ParameterSet::SlhDsa128s.sizes())
     );
 }
 
@@ -141,7 +174,7 @@ fn a_real_slh_dsa_128s_signature_and_key_have_the_cited_sizes() {
 fn a_real_slh_dsa_128f_signature_and_key_have_the_cited_sizes() {
     assert_eq!(
         slh_dsa_sizes::<Sha2_128f>(),
-        ParameterSet::SlhDsa128f.sizes()
+        cited(ParameterSet::SlhDsa128f.sizes())
     );
 }
 
@@ -173,13 +206,13 @@ fn a_real_falcon_512_signature_and_key_have_the_cited_padded_sizes() {
     assert!(verifier.verify(&signature, &DOMAIN_NONE, &HASH_ID_RAW, MESSAGE));
     assert_eq!(
         measured(&signature, &public_key),
-        ParameterSet::Falcon512.sizes()
+        cited(ParameterSet::Falcon512.sizes())
     );
 }
 
 /// The sizes of a SHRINCS signature after `earlier_signatures` others from the
-/// same key, or of a stateless one for `None`, as they sit on-chain.
-fn shrincs_sizes_on_chain(earlier_signatures: Option<u64>) -> SignatureSizes {
+/// same key, or of a stateless one for `None`.
+fn shrincs_sizes(earlier_signatures: Option<u64>) -> Bytes {
     // Depth 5 makes 6 signatures. At depth 4 the fifth would be the key's last
     // one, which is 16 bytes shorter than 532 + 16k.
     let structure = TreeStructure::Unbalanced { depth: 5 };
@@ -192,28 +225,30 @@ fn shrincs_sizes_on_chain(earlier_signatures: Option<u64>) -> SignatureSizes {
         &keys.public
     ));
 
-    // Both bytes come from the leaf version 0xC2 draft, not from SHRINCS. The
-    // library knows neither, so they are assumed here, not checked.
-    let hash_type = 1;
-    let flag = 1;
-    SignatureSizes {
-        signature: signature.as_bytes().len() as u64 + hash_type,
-        public_key: keys.public.len() as u64 + flag,
-    }
+    measured(signature.as_bytes(), &keys.public)
 }
 
 #[test]
 fn a_real_first_shrincs_signature_and_key_have_the_cited_sizes() {
-    assert_eq!(shrincs_sizes_on_chain(Some(0)), Shrincs::StatefulK1.sizes());
+    assert_eq!(
+        shrincs_sizes(Some(0)),
+        cited(ProposalSigner::ShrincsK1.sizes())
+    );
 }
 
 #[test]
 fn a_real_fifth_shrincs_signature_and_key_have_the_cited_sizes() {
-    assert_eq!(shrincs_sizes_on_chain(Some(4)), Shrincs::StatefulK5.sizes());
+    assert_eq!(
+        shrincs_sizes(Some(4)),
+        cited(ProposalSigner::ShrincsK5.sizes())
+    );
 }
 
 #[test]
 #[ignore = "slow in a debug build; CI runs it in its own step"]
 fn a_real_stateless_shrincs_signature_and_key_have_the_cited_sizes() {
-    assert_eq!(shrincs_sizes_on_chain(None), Shrincs::Stateless.sizes());
+    assert_eq!(
+        shrincs_sizes(None),
+        cited(ProposalSigner::ShrincsStateless.sizes())
+    );
 }

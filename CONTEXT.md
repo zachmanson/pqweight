@@ -1,6 +1,6 @@
 # pqweight
 
-Computes Bitcoin transaction weight from raw transactions, validated against Bitcoin Core, and models how block space and fees change if signatures move to post-quantum schemes.
+Computes Bitcoin transaction weight from raw transactions, validated against Bitcoin Core, and models how block space and fees change if signatures move to new signature types, post-quantum or not.
 
 ## Language
 
@@ -40,7 +40,7 @@ A set of mainnet blocks, identified by the hashes computed from their bytes, run
 _Avoid_: Test set, dataset
 
 **Migration template**:
-A hypothetical post-quantum spend layout for one baseline spend type, stating exactly what its witness would contain. Bitcoin has no PQ opcode today, so templates are the model's stated assumptions.
+A hypothetical spend layout for one baseline spend type under a new signature type, stating exactly what its witness would contain. Bitcoin has no opcode for these signatures today, so templates are the model's stated assumptions.
 _Avoid_: Scenario, PQ transaction type
 
 **Unmapped**:
@@ -72,15 +72,15 @@ The weight of the transactions that would move a set of unspent coins to PQ outp
 _Avoid_: Rescue cost, migration cost
 
 **Pricing regime**:
-A rule for how a migrated transaction's bytes count toward block limits and fees: today's segwit Weight, PQ signature bytes weighed at a fraction of a base byte, or PQ signatures moved to a separate area with its own capacity. Every regime other than today's is a hypothetical taken from public discussion, not a proposal.
+A rule for how a migrated transaction's bytes count toward block limits and fees: today's segwit Weight, PQ signature bytes weighed at a fraction of a base byte, or PQ signatures moved to a separate area with its own capacity. The other two reprice only signatures with a post-quantum part, so secp256k1 and P-521 weigh the same under all three. Every regime other than today's is a hypothetical taken from public discussion, not a proposal.
 _Avoid_: Discount scheme, weighting model
 
 **Transaction shape**:
-A synthetic transaction described only by its counts, such as 1-in/2-out, with every input spent the same way. Used to compare Parameter sets and Pricing regimes on one typical payment, where a Coverage sample measures real traffic.
+A synthetic transaction described only by its counts, such as 1-in/2-out, with every input spent the same way. Used to compare Signers and Pricing regimes on one typical payment, where a Coverage sample measures real traffic.
 _Avoid_: Template, tx type
 
 **Signature scheme**:
-A post-quantum signing algorithm family, such as ML-DSA, SLH-DSA or Falcon.
+A signing algorithm family, such as ML-DSA, SLH-DSA, Falcon, SHRINCS or P-521 Schnorr. Not every one is post-quantum: Shor's algorithm breaks P-521 and secp256k1.
 _Avoid_: Algorithm, cipher
 
 **Parameter set**:
@@ -88,12 +88,12 @@ A specific configuration of a Signature scheme with fixed signature and public k
 _Avoid_: Variant, level
 
 **Signature sizes**:
-The two numbers a Migration template needs from a signer: signature bytes and public key bytes, each as it sits on-chain. Signature bytes include any sighash byte the signature's encoding carries, and public key bytes include any flag byte the leaf reads before the key. A Signer (a Parameter set or a SHRINCS Signer) has cited ones; user-supplied ones come from no spec and are stated as such wherever they are used. One fixed signature size per run, so a variable-length scheme is modelled at whatever size is given.
+The two numbers a Migration template needs from a signer: signature bytes and public key bytes, each as it sits on-chain. Signature bytes include any sighash byte the signature's encoding carries, and public key bytes include any key-type byte the leaf reads before the key. They come with whether the signature is post-quantum. A Signer has cited ones; user-supplied ones come from no spec and are stated as such wherever they are used, with post-quantum left unknown. One fixed signature size per run, so a variable-length scheme is modelled at whatever size is given.
 _Avoid_: Custom parameter set, custom scheme
 
 **Signer**:
-What a `--scheme` run, or one row of the weight table, signs with: a Parameter set, or SHRINCS at a stated signature count k (its k-th signature, stateful) or stateless. It fixes the signature size and the key bytes the leaf pushes. A stateful SHRINCS signature grows with k, so a SHRINCS Signer is never a Parameter set.
-_Avoid_: Parameter set (for SHRINCS rows), scheme
+What a `--scheme` run, or one row of the weight table, signs with: a Parameter set, or a key type from a current proposal (secp256k1, P-521, SHRINCS, or P-521 + SHRINCS in one key). SHRINCS is at a stated signature count k (its k-th signature, stateful) or stateless. A Signer fixes the signature size, the key bytes the leaf pushes, and whether it is post-quantum: secp256k1 and P-521 are not, and every human output says so. A stateful SHRINCS signature grows with k, so a proposal's Signer is never a Parameter set.
+_Avoid_: Parameter set (for a proposal's key types), scheme, PQ signer (for all of them)
 
 **Baseline spend type**:
 The kind of spend a real input performs today, such as P2WPKH, P2TR key-path, P2TR script-path single-key, P2TR script-path multi-key or P2WSH contract. Each Migration template covers exactly one.

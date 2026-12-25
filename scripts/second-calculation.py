@@ -9,7 +9,8 @@ and measures it. It compares:
 - for fully mapped transactions, `migrated.weight`, `vsize`, `stripped_size` and
   `total_size`, and the weight, vsize and pqdata bytes under each Pricing regime
   ("Pricing regimes on migrated transactions"): it finds the PQ signature items in the
-  witness it built, takes them out for (c), and prices (b) from their bytes.
+  witness it built, takes them out for (c), and prices (b) from their bytes. A Signer that
+  is not post-quantum has none, so every regime gives today's weight.
 
 Then it sums its own per-transaction regime numbers and compares them with
 `pqweight aggregate --json --fee-rate 10` on the same lines: weight, vsize, pqdata
@@ -55,20 +56,26 @@ import subprocess
 import sys
 from pathlib import Path
 
-# `--scheme` -> (PQ signature bytes, PQ public key bytes as pushed). docs/migration-templates.md,
-# "Sizes": the six Parameter sets, then the SHRINCS signers (signature || hash_type, key pushed
-# as flag || pk).
+# `--scheme` -> (signature bytes, public key bytes as pushed). docs/migration-templates.md,
+# "Sizes": the Signers of the two current proposals, then the six Parameter sets.
 SIGNER_SIZES = {
+    "secp256k1": (64, 32),
+    "p521": (132, 66),
+    "shrincs-k1": (532 + 16 * 1, 48),
+    "shrincs-k5": (532 + 16 * 5, 48),
+    "shrincs-stateless": (5777, 48),
+    "p521-shrincs-k1": (131 + 548, 1 + 66 + 48),
+    "p521-shrincs-stateless": (131 + 5777, 1 + 66 + 48),
     "ml-dsa-44": (2420, 1312),
     "ml-dsa-65": (3309, 1952),
     "ml-dsa-87": (4627, 2592),
     "falcon-512": (666, 897),
     "slh-dsa-128s": (7856, 32),
     "slh-dsa-128f": (17088, 32),
-    "shrincs-k1": (548 + 1, 49),
-    "shrincs-k5": (612 + 1, 49),
-    "shrincs-stateless": (5777 + 1, 49),
 }
+# Shor's algorithm breaks these, so Pricing regimes (b) and (c) leave their signatures in the
+# witness at full weight ("Which signatures").
+NOT_POST_QUANTUM = {"secp256k1", "p521"}
 
 OP_0, OP_PUSHDATA1, OP_PUSHDATA2, OP_PUSHDATA4 = 0x00, 0x4C, 0x4D, 0x4E
 OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKMULTISIG, OP_CHECKSIGADD = 0xAC, 0xAD, 0xAE, 0xBA
@@ -345,9 +352,12 @@ def txid(raw_tx: dict) -> str:
     return hashlib.sha256(hashlib.sha256(serialize(raw_tx, with_witness=False)).digest()).digest()[::-1].hex()
 
 
-def regime_weights(migrated: dict, sig: bytes) -> dict:
+def regime_weights(migrated: dict, sig: bytes, post_quantum: bool) -> dict:
     """A fully mapped migrated transaction priced under each Pricing regime."""
     today = measure(migrated)["weight"]
+    if not post_quantum:
+        same = {"weight": today, "vsize": ceil_div(today, 4), "pqdata_bytes": 0}
+        return {regime: same for regime in ("today", "one_to_six", "pqdata_area")}
     signature_count = sum(item == sig for tx_input in migrated["inputs"] for item in tx_input["witness"])
     signature_bytes = signature_count * len(sig)
     # (c)'s pqdata area holds each signature item as it left the witness, length prefix included.
@@ -381,6 +391,8 @@ def check_transaction(label: str, raw: bytes, result: dict, scheme: str, counts:
     sig, pk = b"\xa5" * sig_size, bytes(pk_size)
     tx = parse_transaction(raw)
     name = f"{label} ({txid(tx)})"
+    if result["post_quantum"] != (scheme not in NOT_POST_QUANTUM):
+        mismatches.append(f"{name} {scheme}: pqweight reports post_quantum {result['post_quantum']}")
     if len(result["inputs"]) != len(tx["inputs"]):
         mismatches.append(f"{name} {scheme}: pqweight reports {len(result['inputs'])} inputs, the transaction has {len(tx['inputs'])}")
         return None
@@ -417,7 +429,7 @@ def check_transaction(label: str, raw: bytes, result: dict, scheme: str, counts:
     for field, value in ours.items():
         if theirs.get(field) != value:
             mismatches.append(f"{name} {scheme}: migrated.{field} pqweight {theirs.get(field)}, second calculation {value}")
-    regimes = regime_weights(migrated, sig)
+    regimes = regime_weights(migrated, sig, scheme not in NOT_POST_QUANTUM)
     if result.get("regimes") != regimes:
         mismatches.append(f"{name} {scheme}: regimes pqweight {result.get('regimes')}, second calculation {regimes}")
     return regimes
@@ -561,20 +573,25 @@ def check_move_cost(binary: str, snapshot: Path, oracle_path: Path, kinds_seen: 
 
 SHAPES = [(1, 1), (1, 2), (2, 2)]
 SCHEME_NAMES = {
+    "secp256k1": "secp256k1",
+    "p521": "P-521",
+    "shrincs-k1": "SHRINCS stateful k=1",
+    "shrincs-k5": "SHRINCS stateful k=5",
+    "shrincs-stateless": "SHRINCS stateless",
+    "p521-shrincs-k1": "P-521 + SHRINCS stateful k=1",
+    "p521-shrincs-stateless": "P-521 + SHRINCS stateless",
     "ml-dsa-44": "ML-DSA-44",
     "ml-dsa-65": "ML-DSA-65",
     "ml-dsa-87": "ML-DSA-87",
     "falcon-512": "Falcon-512",
     "slh-dsa-128s": "SLH-DSA-128s",
     "slh-dsa-128f": "SLH-DSA-128f",
-    "shrincs-k1": "SHRINCS stateful k=1",
-    "shrincs-k5": "SHRINCS stateful k=5",
-    "shrincs-stateless": "SHRINCS stateless",
 }
-# Signer -> (SIG, KEY). The six parameter sets push their plain key; SHRINCS pushes
-# `flag || pk`, 1 + 48, and its SIG ends in a hash_type byte (sizes from shrincs-bip at
-# aba7b30, the flag and hash_type bytes from CHECKSIGMUX at ae38afd).
-SIGNERS = {SCHEME_NAMES[scheme]: sizes for scheme, sizes in SIGNER_SIZES.items()}
+# Signer -> (SIG, KEY, post-quantum).
+SIGNERS = {
+    SCHEME_NAMES[scheme]: (sig, key, scheme not in NOT_POST_QUANTUM)
+    for scheme, (sig, key) in SIGNER_SIZES.items()
+}
 BLOCK_WEIGHT = 4_000_000
 PQDATA_AREA = 10_000_000
 FEE_RATE = 10
@@ -616,7 +633,7 @@ def table_rows() -> dict:
                 "max_txs_per_block": max_txs,
             }
 
-        for signer, (sig_size, key_size) in SIGNERS.items():
+        for signer, (sig_size, key_size, post_quantum) in SIGNERS.items():
             sig = b"\x77" * sig_size
             leaf = push(b"\x88" * key_size) + bytes([OP_CHECKSIG])
             control_block = b"\xc0" + b"\x99" * 32
@@ -627,7 +644,10 @@ def table_rows() -> dict:
             # length prefix included.
             pqdata_weight = measure(shape_transaction(inputs, outputs, [leaf, control_block]))["weight"]
             pqdata_bytes = inputs * (len(compact_size(sig_size)) + sig_size)
+            if not post_quantum:
+                one_to_six, pqdata_weight, pqdata_bytes = today, today, 0
             rows[(inputs, outputs, signer)] = {
+                "post_quantum": post_quantum,
                 "signature_size": sig_size,
                 "key_push_size": key_size,
                 "baseline_weight": baseline,
@@ -712,9 +732,9 @@ def main(argv: list[str]) -> int:
     width = max(len(s) for s in spend_types)
     print(f"transactions: {len(entries)}")
     print(f"inputs compared (unmapped inputs are skipped):")
-    print(f"  {'':<{width}}  " + "  ".join(f"{s:>12}" for s in SIGNER_SIZES))
+    print(f"  {'':<{width}}  " + "  ".join(f"{s:>22}" for s in SIGNER_SIZES))
     for spend_type in spend_types:
-        row = "  ".join(f"{counts.get((spend_type, s), 0):>12}" for s in SIGNER_SIZES)
+        row = "  ".join(f"{counts.get((spend_type, s), 0):>22}" for s in SIGNER_SIZES)
         print(f"  {spend_type:<{width}}  {row}")
 
     if fixtures:

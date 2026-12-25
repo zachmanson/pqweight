@@ -8,7 +8,7 @@ mod common;
 
 use common::{decode_hex, der_signature, fixtures_dir};
 use pqweight::{
-    BaselineSpendType, InputResult, MultisigThreshold, ParameterSet, PricingRegime, Shrincs,
+    BaselineSpendType, InputResult, MultisigThreshold, ParameterSet, PricingRegime, ProposalSigner,
     SignatureSizes, UnmappedReason, migrate, transaction_weight,
 };
 use proptest::prelude::*;
@@ -1720,9 +1720,14 @@ fn every_wallet_spend_migrates_to_the_same_input_weight_for_every_signer() {
     //   Falcon-512    669 + (3 + 901)  = 1573 -> 1772
     //   SLH-DSA-128s 7859 + (1 + 34)   = 7894 -> 8093
     //   SLH-DSA-128f 17091 + (1 + 34)  = 17126 -> 17325
-    //   SHRINCS k=1   552 + (1 + 51)   = 604 -> 803 (549-byte signature, 49-byte key)
-    //   SHRINCS k=5   616 + (1 + 51)   = 668 -> 867
-    //   SHRINCS stateless 5781 + (1 + 51) = 5833 -> 6032
+    //   secp256k1      65 + (1 + 34)   = 100 -> 299
+    //   P-521         133 + (1 + 68)   = 202 -> 401
+    //   SHRINCS k=1   551 + (1 + 50)   = 602 -> 801 (548-byte signature, 48-byte key)
+    //   SHRINCS k=5   615 + (1 + 50)   = 666 -> 865
+    //   SHRINCS stateless 5780 + (1 + 50) = 5831 -> 6030
+    //   P-521 + SHRINCS: 115-byte key, OP_PUSHDATA1, leaf 2 + 115 + 1 = 118
+    //     k=1         682 + (1 + 118)  = 801 -> 1000
+    //     stateless  5911 + (1 + 118)  = 6030 -> 6229
     let signers = [
         (ParameterSet::MlDsa44.sizes(), 3941),
         (ParameterSet::MlDsa65.sizes(), 5470),
@@ -1730,9 +1735,13 @@ fn every_wallet_spend_migrates_to_the_same_input_weight_for_every_signer() {
         (ParameterSet::Falcon512.sizes(), 1772),
         (ParameterSet::SlhDsa128s.sizes(), 8093),
         (ParameterSet::SlhDsa128f.sizes(), 17325),
-        (Shrincs::StatefulK1.sizes(), 803),
-        (Shrincs::StatefulK5.sizes(), 867),
-        (Shrincs::Stateless.sizes(), 6032),
+        (ProposalSigner::Secp256k1.sizes(), 299),
+        (ProposalSigner::P521.sizes(), 401),
+        (ProposalSigner::ShrincsK1.sizes(), 801),
+        (ProposalSigner::ShrincsK5.sizes(), 865),
+        (ProposalSigner::ShrincsStateless.sizes(), 6030),
+        (ProposalSigner::P521ShrincsK1.sizes(), 1000),
+        (ProposalSigner::P521ShrincsStateless.sizes(), 6229),
     ];
     let spends = [
         ("p2wpkh", BaselineSpendType::P2wpkh),
@@ -2770,11 +2779,8 @@ fn p2wpkh_input_is_migrated_to_a_depth_one_p2mr_leaf_spend() {
 }
 
 #[test]
-fn p2wpkh_input_with_todays_schnorr_sizes_costs_more_than_today_not_less() {
-    let sizes = SignatureSizes {
-        signature: 64,
-        public_key: 32,
-    };
+fn p2wpkh_input_with_secp256k1_costs_more_than_today_not_less() {
+    let sizes = ProposalSigner::Secp256k1.sizes();
 
     let migration = migrate(&load_fixture("p2wpkh"), sizes, &[]).expect("valid transaction");
 
@@ -2914,12 +2920,11 @@ proptest! {
 /// `(weight, vsize, pqdata bytes)` of a migration under each Pricing regime,
 /// in the order (a), (b), (c).
 fn regime_weights(tx: &[u8]) -> Vec<Option<(u64, u64, u64)>> {
-    let migration = migrate(
-        tx,
-        ParameterSet::MlDsa44.sizes(),
-        &ParameterSet::MlDsa44.assumptions(),
-    )
-    .expect("valid transaction");
+    regime_weights_with(tx, ParameterSet::MlDsa44.sizes())
+}
+
+fn regime_weights_with(tx: &[u8], sizes: SignatureSizes) -> Vec<Option<(u64, u64, u64)>> {
+    let migration = migrate(tx, sizes, &[]).expect("valid transaction");
     [
         PricingRegime::Today,
         PricingRegime::OneToSix,
@@ -3012,6 +3017,42 @@ fn contract_spend_counts_each_signature_it_swaps_under_each_regime() {
             Some((6292, 1573, 0)),
             Some((3059, 765, 4846)),
         ]
+    );
+}
+
+#[test]
+fn only_signatures_with_a_post_quantum_part_are_repriced() {
+    // The p2wpkh Fixture migrates to 166 WU plus its input: 164 + 237 = 401 at
+    // P-521, so 567 WU, 142 vB (141.75 rounded up).
+    let p2wpkh = load_fixture("p2wpkh");
+    let p521 = Some((567, 142, 0));
+    assert_eq!(
+        regime_weights_with(&p2wpkh, ProposalSigner::P521.sizes()),
+        [p521, p521, p521]
+    );
+
+    // P-521 + SHRINCS k=1: 166 + 1,000 = 1,166 WU, 292 vB (291.5).
+    // (b) 1,166 - 679 + 453 = 940. (c) 1,166 - 682 = 484.
+    assert_eq!(
+        regime_weights_with(&p2wpkh, ProposalSigner::P521ShrincsK1.sizes()),
+        [
+            Some((1166, 292, 0)),
+            Some((940, 235, 0)),
+            Some((484, 121, 682))
+        ]
+    );
+
+    // User-supplied sizes are treated as post-quantum, since nothing says
+    // which they are. At P-521's 132 / 66: (b) 567 - 132 + 88 = 523,
+    // (c) 567 - 133 = 434.
+    let custom = SignatureSizes {
+        signature: 132,
+        public_key: 66,
+        post_quantum: None,
+    };
+    assert_eq!(
+        regime_weights_with(&p2wpkh, custom),
+        [p521, Some((523, 131, 0)), Some((434, 109, 133))]
     );
 }
 

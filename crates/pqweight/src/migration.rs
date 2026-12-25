@@ -1,7 +1,7 @@
-//! Models a transaction's spends under post-quantum signatures.
+//! Models a transaction's spends under new signature types, post-quantum or not.
 //!
-//! Bitcoin has no PQ opcode, so every number here comes from a **Migration
-//! template**: a stated assumption about what a PQ witness would contain
+//! Bitcoin has no opcode for them, so every number here comes from a **Migration
+//! template**: a stated assumption about what the migrated witness would contain
 //! (see ADR-0002).
 
 use crate::parser::{self, ParsedInput};
@@ -66,6 +66,7 @@ impl ParameterSet {
         SignatureSizes {
             signature: self.signature_size(),
             public_key: self.public_key_size(),
+            post_quantum: Some(true),
         }
     }
 
@@ -89,9 +90,10 @@ impl ParameterSet {
 }
 
 /// **Signature sizes**: the two numbers a Migration template needs from a
-/// signer. A [`ParameterSet`] has cited ones ([`ParameterSet::sizes`]);
-/// user-supplied ones come from no spec and must be stated as such in the
-/// assumptions passed with them to [`migrate`].
+/// signer, and whether its signatures are post-quantum. A [`ParameterSet`] and
+/// a [`ProposalSigner`](crate::ProposalSigner) have cited ones; user-supplied
+/// ones come from no spec and must be stated as such in the assumptions passed
+/// with them to [`migrate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignatureSizes {
     /// Signature size in bytes. One fixed size per run, so a variable-length
@@ -99,6 +101,17 @@ pub struct SignatureSizes {
     pub signature: u64,
     /// Public key size in bytes, as pushed on-chain.
     pub public_key: u64,
+    /// Whether the signature has a post-quantum part. `None` when nothing says
+    /// (user-supplied sizes), which the Pricing regimes treat as post-quantum.
+    pub post_quantum: Option<bool>,
+}
+
+impl SignatureSizes {
+    /// Whether the hypothetical **Pricing regimes** reprice these signatures:
+    /// all but the ones known not to be post-quantum.
+    pub(crate) fn is_repriced(self) -> bool {
+        self.post_quantum != Some(false)
+    }
 }
 
 /// **Key exposure**: where an input's public key sat before this spend, as
@@ -349,7 +362,7 @@ pub struct Migration {
     /// opcode, so every template is an assumption, not an enforced rule.
     pub assumptions: Vec<String>,
     /// What the migrated transaction's PQ signatures take up, for
-    /// [`Migration::regime_weight`].
+    /// [`Migration::regime_weight`]. Zero for a signer that isn't post-quantum.
     pq_signatures: PqSignatures,
 }
 
@@ -379,7 +392,7 @@ const WALLET_SPEND_ASSUMPTION: &str = "P2WPKH, P2SH-P2WPKH, P2PKH and P2TR key-p
 /// Assumptions stated when any input is a multisig spend.
 const MULTISIG_ASSUMPTIONS: [&str; 2] = [
     "the 10,000-byte script size limit and witnessScript standardness limits (3,600 bytes, 100 stack items) are raised by a soft fork",
-    "PQ multisig keeps today's OP_CHECKMULTISIG layout, including its dummy element, with every public key in the script",
+    "migrated multisig keeps today's OP_CHECKMULTISIG layout, including its dummy element, with every public key in the script",
 ];
 
 /// Assumption stated when any input is a P2WSH or P2SH-P2WSH contract spend
@@ -505,7 +518,7 @@ pub fn migrate(
                 };
                 migrated_input_stripped_size += non_witness_size;
                 migrated_witness_total += witness_size;
-                if migrated_is_segwit {
+                if migrated_is_segwit && sizes.is_repriced() {
                     let (signatures, items) = migrated_signatures(spend_type, input);
                     let signature = sizes.signature;
                     let item = compact_size_len(signature) + signature;

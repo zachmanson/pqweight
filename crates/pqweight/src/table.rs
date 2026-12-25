@@ -1,11 +1,11 @@
 //! The weight/fee table: one typical payment per **Transaction shape**, its
-//! inputs spent with each PQ signer, priced under each **Pricing regime**.
+//! inputs spent with each **Signer**, priced under each **Pricing regime**.
 //!
 //! Byte layouts are in `docs/migration-templates.md`, "Transaction shape".
 
 use crate::MAX_BLOCK_WEIGHT;
 use crate::migration::{ParameterSet, SignatureSizes, compact_size_len, p2mr_leaf_witness_size};
-use crate::shrincs::Shrincs;
+use crate::proposal::ProposalSigner;
 
 /// A **Transaction shape**: a synthetic transaction described only by its
 /// input and output counts, with every input spent the same way.
@@ -33,17 +33,13 @@ pub const TRANSACTION_SHAPES: [TransactionShape; 3] = [
     },
 ];
 
-/// A PQ signer as the table spends it: a name, its signature size, and the
-/// bytes its leaf pushes before `OP_CHECKSIG`.
+/// A **Signer** as the table spends it: a name and its **Signature sizes**.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Signer {
     /// Display name, such as `ML-DSA-44` or `SHRINCS stateful k=1`.
     pub name: &'static str,
-    /// PQ signature bytes.
-    pub signature_size: u64,
-    /// Bytes the leaf pushes as the key: the public key, or `flag || pk` for
-    /// SHRINCS.
-    pub key_push_size: u64,
+    /// Its signature, and the key its leaf pushes before `OP_CHECKSIG`.
+    pub sizes: SignatureSizes,
 }
 
 /// A **Pricing regime**: how a migrated transaction's bytes count toward block
@@ -135,7 +131,8 @@ pub struct RegimeWeight {
 }
 
 /// What one transaction's PQ signatures take up, the input every regime's
-/// rule needs beyond today's weight.
+/// rule needs beyond today's weight. Zero when its signatures aren't
+/// post-quantum: the regimes leave those at full weight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct PqSignatures {
     /// The PQ signatures' own bytes, summed over the transaction.
@@ -180,16 +177,16 @@ impl TableRow {
         let today = OVERHEAD_WEIGHT
             + inputs * INPUT_NON_WITNESS_WEIGHT
             + self.shape.outputs * OUTPUT_WEIGHT
-            + inputs
-                * p2mr_leaf_witness_size(SignatureSizes {
-                    signature: self.signer.signature_size,
-                    public_key: self.signer.key_push_size,
-                });
+            + inputs * p2mr_leaf_witness_size(self.signer.sizes);
         // The item count stays 1 byte: two items remain per input.
-        let signatures = PqSignatures {
-            bytes: inputs * self.signer.signature_size,
-            item_bytes: inputs * signature_item_size(self.signer),
-            witness_bytes: inputs * signature_item_size(self.signer),
+        let signatures = if self.signer.sizes.is_repriced() {
+            PqSignatures {
+                bytes: inputs * self.signer.sizes.signature,
+                item_bytes: inputs * signature_item_size(self.signer.sizes),
+                witness_bytes: inputs * signature_item_size(self.signer.sizes),
+            }
+        } else {
+            PqSignatures::default()
         };
         let RegimeWeight {
             weight,
@@ -211,12 +208,29 @@ impl TableRow {
 }
 
 /// The signature as a witness item: its compact-size length and its bytes.
-fn signature_item_size(signer: Signer) -> u64 {
-    compact_size_len(signer.signature_size) + signer.signature_size
+fn signature_item_size(sizes: SignatureSizes) -> u64 {
+    compact_size_len(sizes.signature) + sizes.signature
 }
 
+/// Every signer the table has a row for: the proposals' key types, then the
+/// Parameter sets, which are in neither proposal.
 fn signers() -> Vec<Signer> {
-    let fixed = [
+    let proposals = [
+        ("secp256k1", ProposalSigner::Secp256k1),
+        ("P-521", ProposalSigner::P521),
+        ("SHRINCS stateful k=1", ProposalSigner::ShrincsK1),
+        ("SHRINCS stateful k=5", ProposalSigner::ShrincsK5),
+        ("SHRINCS stateless", ProposalSigner::ShrincsStateless),
+        (
+            "P-521 + SHRINCS stateful k=1",
+            ProposalSigner::P521ShrincsK1,
+        ),
+        (
+            "P-521 + SHRINCS stateless",
+            ProposalSigner::P521ShrincsStateless,
+        ),
+    ];
+    let parameter_sets = [
         ("ML-DSA-44", ParameterSet::MlDsa44),
         ("ML-DSA-65", ParameterSet::MlDsa65),
         ("ML-DSA-87", ParameterSet::MlDsa87),
@@ -224,26 +238,11 @@ fn signers() -> Vec<Signer> {
         ("SLH-DSA-128s", ParameterSet::SlhDsa128s),
         ("SLH-DSA-128f", ParameterSet::SlhDsa128f),
     ];
-    let shrincs = [
-        ("SHRINCS stateful k=1", Shrincs::StatefulK1),
-        ("SHRINCS stateful k=5", Shrincs::StatefulK5),
-        ("SHRINCS stateless", Shrincs::Stateless),
-    ];
-    fixed
+    proposals
+        .map(|(name, signer)| (name, signer.sizes()))
         .into_iter()
-        .map(|(name, set)| Signer {
-            name,
-            signature_size: set.signature_size(),
-            key_push_size: set.public_key_size(),
-        })
-        .chain(shrincs.into_iter().map(|(name, signer)| {
-            let sizes = signer.sizes();
-            Signer {
-                name,
-                signature_size: sizes.signature,
-                key_push_size: sizes.public_key,
-            }
-        }))
+        .chain(parameter_sets.map(|(name, set)| (name, set.sizes())))
+        .map(|(name, sizes)| Signer { name, sizes })
         .collect()
 }
 
