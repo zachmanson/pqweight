@@ -29,7 +29,9 @@ pub enum Shrincs {
 }
 
 /// `SHRINCS.md`: a stateful signature is leaf height 1 + randomizer 16 + leaf
-/// index 1 (k ≤ 8) + FXMSS `2 + 512 + 16k`, so 532 + 16k.
+/// index 1 (k ≤ 8) + FXMSS `2 + 512 + 16k`, so 532 + 16k. This needs a key that
+/// can make at least k + 1 signatures: the last one an unbalanced tree makes sits
+/// at the same depth as the one before it, so it is 16 bytes shorter.
 const fn stateful_size(k: u64) -> u64 {
     1 + 16 + 1 + 2 + 512 + 16 * k
 }
@@ -76,7 +78,8 @@ impl Shrincs {
         ];
         if let Some(k) = self.k() {
             assumptions.push(format!(
-                "every key makes its k-th signature (k = {k}), and a stateful SHRINCS signature grows 16 bytes per earlier signature"
+                "every key makes its k-th signature (k = {k}), and a stateful SHRINCS signature grows 16 bytes per earlier signature; every key can make at least {} signatures, because its last one is 16 bytes shorter than that",
+                k + 1
             ));
         }
         assumptions

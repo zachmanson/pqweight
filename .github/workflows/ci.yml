@@ -23,6 +23,8 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # The two signers of the size check that take many seconds in a debug build.
+      - run: cargo test -p pqweight --test signature_sizes -- --ignored
       # Second calculation (ticket 21): rebuilds every mapped input's migrated bytes from
       # docs/migration-templates.md and checks pqweight's migrated weights, on every
       # Fixture at all six parameter sets. Stdlib-only Python.
