@@ -2,7 +2,7 @@ Status: ready-for-agent
 
 # New key types: model what the current P2MR proposals would cost
 
-Decided 2026-12-25 (grilling, two rounds). Evidence, sources and commits: `research.md` in this directory.
+Decided 2026-12-25 (grilling, two rounds) and 2026-12-26 (decisions 11 to 15). Evidence, sources and commits: `research.md` in this directory.
 
 ## Problem Statement
 
@@ -69,13 +69,18 @@ Three modelling choices also no longer hold:
 - Verification cost and the drafts' sigops charges.
 - Modelling either proposal's activation or enforcement.
 
-## Open question (blocks ticket 04 only)
+## Multisig and contract templates (decided 2026-12-26, grilling)
 
-Multisig and P2WSH contract templates keep the P2WSH layout with keys swapped in. Neither proposal puts new keys in P2WSH. Together they are about 4.5% of Input weight in the April-June sample. At `secp256k1` they have the same fault as the old wallet template: smaller keys and signatures, no control block, so cheaper than today. Options:
+This was the spec's open question. Multisig and P2WSH contract templates kept the P2WSH layout with keys swapped in, which neither proposal defines for new keys. At `secp256k1` that made P2WSH multisig and contracts cheaper than today, where a P2MR spend costs more. Measured on both Coverage samples, the fix moves totals very little (+24,506 WU on 36,970,144 in April to June, +19,338 in September), so the reason is the per-type rows, which the report splits by.
 
-- (a) Move them to P2MR leaves too (multisig as a `multi_a`-style script). Recommended. Needs its own ticket. `OP_CHECKMULTISIG` is disabled in tapscript, so contracts that use it can't be swapped literally and need a rule.
-- (b) Leave them, and state the share and direction of the error in the report.
+11. **Every multisig and contract input moves to a P2MR leaf** (ticket 05): empty scriptSig, 33-byte control block. Depth 1 for the same reason as Wallet spends: no tree today, and a realistic output has a fallback leaf.
+12. **Multisig script**: `<key1> OP_CHECKSIG <key2> OP_CHECKSIGADD ... OP_m OP_NUMEQUAL`, with m signatures and one empty item per non-signer. It is the form in Hashstone's `bip-tapscript-c2.md` and the `multi_a` shape already priced for real Taproot inputs. Not key aggregation: SHRINCS has no equivalent, so rows would stop being comparable.
+13. **A contract stays one script in one leaf.** Splitting its branches into leaves would mean redesigning each contract. The assumption line says this overstates contracts that would be split.
+14. **`OP_CHECKMULTISIG` inside a contract is carried as it is**, stated as standing in for the `OP_CHECKSIGADD` form, since tapscript disables it. 9 of 562 contract inputs in the two samples use it: 6 ordinary m-of-n, 3 Lightning HTLCs. The two forms differ by 2 WU for a 2-of-3; the largest error in the samples is 19 WU, on one input.
+15. **The report** (ticket 04) gives each sample separately, over Fully mapped transactions only, with the excluded share stated, and today's rules only. The hypothetical Pricing regimes get one line pointing to `aggregate`.
+
+P-521 multisig needs no padding for the draft's sigops budget: its charge (201) equals the witness bytes each distinct key and signature adds.
 
 ## Further Notes
 
-Both proposals are drafts that move. Recheck the cited commits before starting ticket 03.
+Both proposals are drafts that move. Recheck the cited commits before writing the report (ticket 04).
