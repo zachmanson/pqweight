@@ -167,7 +167,7 @@ pqweight migrate --scheme ml-dsa-44 --json-lines sample.txt | jq -c 'select(.mig
 
 ### Your own signature sizes
 
-For a scheme pqweight doesn't ship, give its sizes instead of `--scheme`: `--sig-bytes <N>` is the signature, `--pk-bytes <M>` the public key as pushed on-chain, wherever the template puts it (a witness item, a leaf push, a multisig script). If the scheme prefixes the key with a flag byte, count it, and if its signature encoding has a sighash byte, count that too. Both flags or neither, never with `--scheme`. Each is a whole number of bytes from 1 to 4,000,000, and one size is used for every signature in the run.
+For a scheme pqweight doesn't ship, give its sizes instead of `--scheme`: `--sig-bytes <N>` is the signature, `--pk-bytes <M>` the public key as pushed on-chain, wherever the template puts it (a push in a leaf, or a stack item a contract checks). If the scheme prefixes the key with a flag byte, count it, and if its signature encoding has a sighash byte, count that too. Both flags or neither, never with `--scheme`. Each is a whole number of bytes from 1 to 4,000,000, and one size is used for every signature in the run.
 
 `migrate` and `aggregate` print their usual output labelled `custom (N B sig, M B pk)`, with `"scheme":"custom"` in JSON. On `pqweight <txid-or-hex>` the pair adds a last row, under "user-supplied", to the comparison (or to the added weight list). The output states the sizes are user-supplied, and the pricing regimes treat them as post-quantum. For example, SHRINCS stateful with k=1, which `--scheme shrincs-k1` also gives with its sizes cited:
 
@@ -213,30 +213,30 @@ unmapped inputs: 0
 parse errors: 0
 baseline weight: 1880
 baseline vsize: 472
-migrated weight: 21418
-migrated vsize: 5356
+migrated weight: 21454
+migrated vsize: 5365
 baseline fee: 2360 sat
-migrated fee: 26780 sat
+migrated fee: 26825 sat
 partially mapped baseline weight: 0 (0.0% of baseline)
 by pricing regime (fully mapped transactions only)
   regime                       WU  vsize  fee sat  pqdata bytes  blocks
-  (a) today                21,418  5,356   26,780             0     0.0
-  (b) 1:6 signature bytes  17,387  4,349   21,745             0     0.0
-  (c) pqdata area           9,303  2,326        -        12,115     0.0
+  (a) today                21,454  5,365   26,825             0     0.0
+  (b) 1:6 signature bytes  17,423  4,358   21,790             0     0.0
+  (c) pqdata area           9,339  2,335        -        12,115     0.0
 (b) weighs each PQ signature byte at 4/6 WU (ajtowns' 1:6 example); (c) moves PQ signatures to a separate 10,000,000-byte pqdata area outside the 4,000,000 WU limit (ajtowns' sizing), which no proposal prices. Neither is a proposal, and both leave signatures that are not post-quantum at full weight. blocks = max(WU / 4,000,000, pqdata bytes / 10,000,000)
 by spend type (WU columns are Input weight; added = migrated - today)
   spend type                   inputs  % inputs  today WU  % today  migrated WU  added WU  % added
 mapped
-  P2WSH multisig 2-of-3             1     25.0%       416    34.2%        8,963     8,547    43.7%
+  P2WSH multisig 2-of-3             1     25.0%       416    34.2%        8,999     8,583    43.8%
   P2TR key-path                     1     25.0%       230    18.9%        3,941     3,711    19.0%
-  P2WPKH                            1     25.0%       271    22.3%        3,941     3,670    18.8%
-  P2TR script-path single-key       1     25.0%       299    24.6%        3,909     3,610    18.5%
+  P2WPKH                            1     25.0%       271    22.3%        3,941     3,670    18.7%
+  P2TR script-path single-key       1     25.0%       299    24.6%        3,909     3,610    18.4%
 unmapped
   (none)
 by key exposure (mapped = inputs with a template; WU columns before "unmapped" are theirs)
   key exposure        mapped  today WU  migrated WU  added WU  % added  unmapped  unmapped WU
-  Exposed in output        2       529        7,850     7,321    37.5%         0            0
-  Hashed until spend       2       687       12,904    12,217    62.5%         0            0
+  Exposed in output        2       529        7,850     7,321    37.4%         0            0
+  Hashed until spend       2       687       12,940    12,253    62.6%         0            0
   No key                   0         0            0         0     0.0%         0            0
   Undetermined             0         0            0         0     0.0%         0            0
 ```

@@ -327,12 +327,12 @@ fn regimes_sum_fully_mapped_transactions_each_rounded_and_priced_on_its_own() {
     // Per-transaction values are hand-derived in migrate.rs (ML-DSA-44):
     //            (a) WU / vB    (b) WU / vB    (c) WU / vB / pqdata
     // P2WPKH     4,107 / 1,027  3,301 / 826    1,684 / 421 / 2,423
-    // multisig   9,129 / 2,283  7,516 / 1,879  4,283 / 1,071 / 4,846
+    // multisig   9,165 / 2,292  7,552 / 1,888  4,319 / 1,080 / 4,846
     // The annex spend is partially mapped, so no regime counts it.
     // Fees at 1.5 sat/vB, each rounded up per transaction:
-    // (a) ceil(1,540.5) + ceil(3,424.5) = 1,541 + 3,425 = 4,966
-    // (b) 1,239 + ceil(2,818.5) = 1,239 + 2,819 = 4,058
-    // (a) vsize 1,027 + 2,283 = 3,310, where one round-up of 13,236 / 4 gives 3,309.
+    // (a) ceil(1,540.5) + 3,438 = 1,541 + 3,438 = 4,979
+    // (b) 1,239 + 2,832 = 4,071
+    // (a) vsize 1,027 + 2,292 = 3,319, where one round-up of 13,272 / 4 gives 3,318.
     let rate = FeeRate::parse("1.5").expect("valid rate");
     let lines = vec![
         fixture_hex("p2wpkh"),
@@ -349,9 +349,9 @@ fn regimes_sum_fully_mapped_transactions_each_rounded_and_priced_on_its_own() {
     assert_eq!(
         summary,
         vec![
-            (PricingRegime::Today, 13_236, 3_310, 0, Some(4_966)),
-            (PricingRegime::OneToSix, 10_817, 2_705, 0, Some(4_058)),
-            (PricingRegime::PqdataArea, 5_967, 1_492, 7_269, None),
+            (PricingRegime::Today, 13_272, 3_319, 0, Some(4_979)),
+            (PricingRegime::OneToSix, 10_853, 2_714, 0, Some(4_071)),
+            (PricingRegime::PqdataArea, 6_003, 1_501, 7_269, None),
         ]
     );
 }

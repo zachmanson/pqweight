@@ -100,7 +100,7 @@ The kind of spend a real input performs today, such as P2WPKH, P2TR key-path, P2
 _Avoid_: Script type, address type
 
 **Wallet spend**:
-An input whose Baseline spend type is P2WPKH, P2SH-P2WPKH, P2PKH or P2TR key-path: one signature by one key, with no script of its own. The four have identical Migration templates, a depth-one leaf spend of a P2MR output (BIP 360). Multisig and script-path inputs are not Wallet spends, whoever makes them.
+An input whose Baseline spend type is P2WPKH, P2SH-P2WPKH, P2PKH or P2TR key-path: one signature by one key, with no script of its own. The four have identical Migration templates, a depth-one leaf spend of a P2MR output (BIP 360). Multisig and Contract script inputs also migrate to a depth-one P2MR leaf, but with a script of their own, so they are not Wallet spends, and neither are script-path inputs, whoever makes them.
 _Avoid_: Single-sig, key spend
 
 **Single-key leaf**:
@@ -112,7 +112,7 @@ A tapscript leaf (version `0xc0`) with two or more signature checks (`OP_CHECKSI
 _Avoid_: tapscript multisig, multi_a (for the whole class)
 
 **Contract script**:
-A P2WSH or P2SH-P2WSH witnessScript other than standard multisig, such as a hashlock, timelock or Lightning script. Its Migration template swaps every key and signature for a new one, whether in the script or on the stack, and carries every other byte unchanged.
+A P2WSH or P2SH-P2WSH witnessScript other than standard multisig, such as a hashlock, timelock or Lightning script. Its Migration template moves the whole script into one depth-one leaf of a P2MR output, swaps every key and signature for a new one, whether in the script or on the stack, and carries every other byte unchanged.
 _Avoid_: HTLC, custom script
 
 **Multisig threshold**:

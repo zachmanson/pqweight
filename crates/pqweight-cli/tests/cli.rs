@@ -264,10 +264,10 @@ fn migrate_command_names_a_multisig_input_with_its_threshold() {
     assert!(output.status.success(), "{}", stderr(&output));
     let text = stdout(&output);
     // Template weight hand-derived in pqweight::tests::migrate::
-    // p2wsh_multisig_input_is_migrated_with_every_public_key_in_the_script.
+    // p2wsh_multisig_input_is_migrated_to_a_checksigadd_leaf_with_every_public_key.
     let line = input_line(&text, 0);
     assert!(line.contains("P2WSH multisig 2-of-3"), "{text}");
-    assert!(line.contains("-> 8,963 WU"), "{text}");
+    assert!(line.contains("-> 8,999 WU"), "{text}");
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn migrate_command_json_reports_the_multisig_threshold_as_its_own_object() {
     assert_eq!(input["spend_type"], "P2WSH multisig");
     assert_eq!(input["threshold"]["m"], 2);
     assert_eq!(input["threshold"]["n"], 3);
-    assert_eq!(input["template_weight"], 8963);
+    assert_eq!(input["template_weight"], 8999);
 }
 
 #[test]
@@ -1552,9 +1552,9 @@ fn migrate_command_json_prices_the_migrated_transaction_under_each_regime() {
     assert_eq!(
         mapped["regimes"],
         serde_json::json!({
-            "today": {"weight": 9129, "vsize": 2283, "pqdata_bytes": 0},
-            "one_to_six": {"weight": 7516, "vsize": 1879, "pqdata_bytes": 0},
-            "pqdata_area": {"weight": 4283, "vsize": 1071, "pqdata_bytes": 4846},
+            "today": {"weight": 9165, "vsize": 2292, "pqdata_bytes": 0},
+            "one_to_six": {"weight": 7552, "vsize": 1888, "pqdata_bytes": 0},
+            "pqdata_area": {"weight": 4319, "vsize": 1080, "pqdata_bytes": 4846},
         })
     );
     let unmapped: serde_json::Value = serde_json::from_str(&stdout(&unmapped)).expect("valid JSON");
@@ -1584,15 +1584,15 @@ fn aggregate_command_prints_a_row_per_pricing_regime() {
     // up); (c) has no fee.
     assert_eq!(
         row_after(&text, "(a) today"),
-        ["13,236", "3,310", "4,966", "0", "0.0"]
+        ["13,272", "3,319", "4,979", "0", "0.0"]
     );
     assert_eq!(
         row_after(&text, "(b) 1:6 signature bytes"),
-        ["10,817", "2,705", "4,058", "0", "0.0"]
+        ["10,853", "2,714", "4,071", "0", "0.0"]
     );
     assert_eq!(
         row_after(&text, "(c) pqdata area"),
-        ["5,967", "1,492", "-", "7,269", "0.0"]
+        ["6,003", "1,501", "-", "7,269", "0.0"]
     );
 }
 

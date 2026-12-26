@@ -320,6 +320,35 @@ Growth per spend type at ML-DSA-44, before and after: P2WPKH 14.38× and 14.52×
 
 The Second calculation, with the same rule, finds 0 mismatches on this sample and the Fixtures for all nine signers.
 
+## Multisig and contracts migrate to a P2MR leaf (2026-12-26)
+
+New-key-types ticket 05 (`.scratch/new-key-types/issues/05-multisig-and-contracts-as-p2mr.md`). Multisig and contract inputs now migrate to a depth-one P2MR leaf with an empty scriptSig, instead of today's P2WSH layout with keys and signatures swapped in. See `2026-09-sample.md` and ADR 0002 for the rule. The sections above are from before this change and stay as they were.
+
+Same ten blocks, `pqweight aggregate --json` at `8cf8b1f` (before) and with the change (after). **1,914 inputs** change: 1,130 P2WSH, 290 P2SH-P2WSH and 241 P2SH multisig, 231 P2WSH and 22 P2SH-P2WSH contracts, all in fully mapped transactions. Added weight and fully mapped migrated weight both rise by exactly 24,506 WU for all 13 signers and under every Pricing regime. No input changed Baseline spend type, Multisig threshold, Unmapped reason or Key exposure.
+
+Input weight at `secp256k1`:
+
+| Spend type | Inputs | Today | Migrated before | Migrated after | × today before | × today after |
+|---|---|---|---|---|---|---|
+| P2WSH multisig | 1,130 | 470,724 | 450,236 | 490,680 | 0.96× | 1.04× |
+| P2SH-P2WSH multisig | 290 | 159,423 | 154,384 | 124,211 | 0.97× | 0.78× |
+| P2SH multisig | 241 | 292,982 | 97,992 | 106,705 | 0.33× | 0.36× |
+| P2WSH contract | 231 | 96,755 | 93,449 | 101,303 | 0.97× | 1.05× |
+| P2SH-P2WSH contract | 22 | 12,932 | 12,702 | 10,370 | 0.98× | 0.80× |
+
+| Signer | Added weight before | Added weight after | Fully mapped ratio before | Fully mapped ratio after | Exposed in output share before | Exposed in output share after |
+|---|---|---|---|---|---|---|
+| secp256k1 | 158,922 | 183,428 | 1.00× (36,970,144 / 36,808,946) | 1.01× (36,994,650 / 36,808,946) | 194.24% | 168.29% |
+| ML-DSA-44 | 263,509,992 | 263,534,498 | 8.16× (300,321,214) | 8.16× (300,345,720) | 15.62% | 15.62% |
+| Falcon-512 | 107,220,375 | 107,244,881 | 3.91× (144,031,597) | 3.91× (144,056,103) | 15.70% | 15.70% |
+| SLH-DSA-128s | 559,401,804 | 559,426,310 | 16.20× (596,213,026) | 16.20× (596,237,532) | 15.69% | 15.69% |
+
+The share is over 100% at `secp256k1` because the Hashed until spend inputs shrink in total there: P2PKH and P2SH save more scriptSig than the other types gain.
+
+Pricing regimes at ML-DSA-44, after: (a) 300,345,720, (b) 242,491,618, (c) 126,488,201 WU with the same 173,857,519 pqdata bytes. Blocks needed round to the same 75.1 / 60.6 / 31.6.
+
+**No conclusion in this report changes.** The Second calculation, with the same rule, finds 0 mismatches on this sample and the Fixtures for all 13 signers.
+
 ## Assumptions
 
 Same as the September report's Assumptions section, including the P2TR leaf recognition rule added there by ticket 09 (in a P2TR script-path leaf, every 32-byte push directly before `CHECKSIG`, `CHECKSIGVERIFY` or `CHECKSIGADD` is a public key and every 64 or 65-byte stack item is a signature; all other bytes are carried unchanged), plus the census script's own heuristics:

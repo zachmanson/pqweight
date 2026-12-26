@@ -860,22 +860,24 @@ fn p2wsh_single_key_script_is_migrated_as_a_contract_with_the_pq_key_in_the_scri
 
     // Fixture witness: [71-byte DER signature, 35-byte script `21 <33-byte key> ac`]
     // = 1 + 72 + 36 = 109 bytes.
-    // ML-DSA-44 witness [PQ signature, script]:
+    // ML-DSA-44 witness [PQ signature, script, control block]:
     //   item count 1
     //   + signature: 3-byte length prefix + 2420 = 2423
     //   + script: 35 - 34 (direct key push) + 1315 (OP_PUSHDATA2 3 + 1312 key)
     //     = 1316, plus its 3-byte length prefix = 1319
-    //   = 1 + 2423 + 1319 = 3743 bytes.
+    //   + control block 1 + 33 = 34
+    //   = 1 + 2423 + 1319 + 34 = 3777 bytes.
     // Non-witness part: empty scriptSig, 41 bytes = 164 WU.
-    // Input template weight: 164 + 3743 = 3907 WU.
+    // Input template weight: 164 + 3777 = 3941 WU, a Wallet spend's: it is the
+    // same leaf.
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 3907)]
+        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 3941)]
     );
-    // 439 (Oracle) - 109 + 3743 = 4073 WU, vsize ceil(4073 / 4) = 1019.
+    // 439 (Oracle) - 109 + 3777 = 4107 WU, vsize ceil(4107 / 4) = 1027.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 4073);
-    assert_eq!(total.vsize, 1019);
+    assert_eq!(total.weight, 4107);
+    assert_eq!(total.vsize, 1027);
 }
 
 /// The two-key hashlock/CLTV contract that dominates P2WSH in the September 2026
@@ -900,16 +902,19 @@ fn p2wsh_contract_claim_swaps_both_keys_and_signatures_and_keeps_the_preimage() 
     // Mainnet witness: [32-byte preimage, 72 and 71-byte signatures, 130-byte
     // script] = 1 + 33 + 73 + 72 + 131 = 310 bytes.
     // ML-DSA-44: item count 1 + preimage 33 (unchanged) + 2 × 2423 signatures
-    //   + script 2695 = 7575; 164 non-witness + 7575 = 7739 WU.
-    assert_eq!(1 + 33 + 2 * 2423 + HASHLOCK_CONTRACT_MIGRATED_ITEM, 7575);
+    //   + script 2695 + control block 34 = 7609; 164 non-witness + 7609 = 7773 WU.
+    assert_eq!(
+        1 + 33 + 2 * 2423 + HASHLOCK_CONTRACT_MIGRATED_ITEM + 34,
+        7609
+    );
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 7739)]
+        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 7773)]
     );
-    // 640 (Oracle) - 310 + 7575 = 7905 WU, vsize ceil(7905 / 4) = 1977.
+    // 640 (Oracle) - 310 + 7609 = 7939 WU, vsize ceil(7939 / 4) = 1985.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 7905);
-    assert_eq!(total.vsize, 1977);
+    assert_eq!(total.weight, 7939);
+    assert_eq!(total.vsize, 1985);
 }
 
 #[test]
@@ -927,15 +932,15 @@ fn p2wsh_contract_refund_swaps_the_stack_key_and_keeps_its_hash_and_the_empty_it
     // = 1 + 72 + 34 + 1 + 131 = 239 bytes. The script checks the key against a
     // 20-byte HASH160, which stays 20 bytes.
     // ML-DSA-44: item count 1 + signature 2423 + key 3 + 1312 = 1315 + empty 1
-    //   + script 2695 = 6435; 164 + 6435 = 6599 WU.
+    //   + script 2695 + control block 34 = 6469; 164 + 6469 = 6633 WU.
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 6599)]
+        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 6633)]
     );
-    // 569 (Oracle) - 239 + 6435 = 6765 WU, vsize ceil(6765 / 4) = 1692.
+    // 569 (Oracle) - 239 + 6469 = 6799 WU, vsize ceil(6799 / 4) = 1700.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 6765);
-    assert_eq!(total.vsize, 1692);
+    assert_eq!(total.weight, 6799);
+    assert_eq!(total.vsize, 1700);
 }
 
 #[test]
@@ -951,10 +956,10 @@ fn p2wsh_contract_preimage_starting_with_the_der_tag_is_not_a_signature() {
 
     // Input 2: [32-byte preimage starting 0x30, 71 and 71-byte signatures,
     // 130-byte script]. The preimage stays 33 bytes with its prefix, so the
-    // input migrates exactly like the claim above: 164 + 7575 = 7739 WU.
+    // input migrates exactly like the claim above: 164 + 7609 = 7773 WU.
     assert_eq!(
         summaries(&migration.inputs)[2],
-        Summary::Mapped(BaselineSpendType::P2wshContract, 7739)
+        Summary::Mapped(BaselineSpendType::P2wshContract, 7773)
     );
 }
 
@@ -974,18 +979,18 @@ fn p2wsh_contract_with_an_empty_signature_is_mapped_because_its_script_key_grows
     // Input 1 is a Lightning anchor swept with an empty signature: [empty,
     // 40-byte script `21 <key> ac 73 64 60 b2 68`] = 1 + 1 + 41 = 43 bytes.
     // ML-DSA-44: item count 1 + empty 1 + script 40 - 34 + 1315 = 1321 (+3
-    // prefix = 1324) = 1326; 164 + 1326 = 1490 WU.
+    // prefix = 1324) + control block 34 = 1360; 164 + 1360 = 1524 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![
             Summary::Mapped(BaselineSpendType::P2trKeyPath, 3941),
-            Summary::Mapped(BaselineSpendType::P2wshContract, 1490),
+            Summary::Mapped(BaselineSpendType::P2wshContract, 1524),
         ]
     );
-    // 651 (Oracle) - 66 - 43 + 3777 + 1326 = 5645 WU, vsize ceil(5645 / 4) = 1412.
+    // 651 (Oracle) - 66 - 43 + 3777 + 1360 = 5679 WU, vsize ceil(5679 / 4) = 1420.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 5645);
-    assert_eq!(total.vsize, 1412);
+    assert_eq!(total.weight, 5679);
+    assert_eq!(total.vsize, 1420);
 }
 
 #[test]
@@ -1005,16 +1010,17 @@ fn p2wsh_contract_with_checkmultisig_inside_swaps_every_key_in_the_script() {
     // = 1 + 73 + 1 + 72 + 2 + 190 = 339 bytes. Five keys, all swapped, though
     // this spend's branch uses only three.
     // ML-DSA-44: script 189 - 5 × 34 + 5 × 1315 = 6594 (+3 prefix = 6597).
-    //   item count 1 + 2 × 2423 + empty 1 + `01` 2 + 6597 = 11447;
-    //   164 + 11447 = 11611 WU.
+    //   item count 1 + 2 × 2423 + empty 1 + `01` 2 + 6597 + control block 34
+    //   = 11481; 164 + 11481 = 11645 WU. OP_CHECKMULTISIG and its empty dummy
+    //   are carried as they are.
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 11611)]
+        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 11645)]
     );
-    // 669 (Oracle) - 339 + 11447 = 11777 WU, vsize ceil(11777 / 4) = 2945.
+    // 669 (Oracle) - 339 + 11481 = 11811 WU, vsize ceil(11811 / 4) = 2953.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 11777);
-    assert_eq!(total.vsize, 2945);
+    assert_eq!(total.weight, 11811);
+    assert_eq!(total.vsize, 2953);
 }
 
 /// `len` bytes starting with the DER sequence tag `0x30`, then zeros: the tag
@@ -1045,11 +1051,11 @@ fn p2wsh_contract_swaps_every_key_shaped_push_and_keeps_der_lookalikes() {
     .expect("valid transaction");
 
     // ML-DSA-44: script 102 - 34 - 66 + 2 × 1315 = 2632 (+3 prefix = 2635).
-    //   item count 1 + signature 2423 + lookalike 73 (unchanged) + 2635 = 5132;
-    //   164 + 5132 = 5296 WU.
+    //   item count 1 + signature 2423 + lookalike 73 (unchanged) + 2635
+    //   + control block 34 = 5166; 164 + 5166 = 5330 WU.
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 5296)]
+        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 5330)]
     );
 }
 
@@ -1095,8 +1101,9 @@ fn p2wsh_contract_carries_items_with_a_broken_der_structure_as_data() {
     ];
 
     // `21 <key> ac` migrates to 35 - 34 + 1315 = 1316 (+3 prefix = 1319), so
-    // with the item carried unchanged: 1 + (1 + len) + 1319; plus 164 WU
-    // non-witness. A valid signature would be 1 + 2423 + 1319 + 164 = 3907.
+    // with the item carried unchanged: 1 + (1 + len) + 1319 + control block 34;
+    // plus 164 WU non-witness. A valid signature would be
+    // 1 + 2423 + 1319 + 34 + 164 = 3941.
     let control = segwit_tx(&[], &[&valid, script]);
     assert_eq!(
         summaries(
@@ -1108,11 +1115,11 @@ fn p2wsh_contract_carries_items_with_a_broken_der_structure_as_data() {
             .expect("valid")
             .inputs
         ),
-        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 3907)]
+        vec![Summary::Mapped(BaselineSpendType::P2wshContract, 3941)]
     );
     for (name, item) in cases {
         let tx = segwit_tx(&[], &[&item, script]);
-        let expected = 164 + 1 + (1 + item.len() as u64) + 1319;
+        let expected = 164 + 1 + (1 + item.len() as u64) + 1319 + 34;
         assert_eq!(
             summaries(
                 &migrate(
@@ -1137,13 +1144,14 @@ fn p2wsh_contract_pushes_each_pq_key_with_the_shortest_push() {
     // two 34-byte key pushes]; 164 WU non-witness, item count 1, preimage 33.
     // SLH-DSA-128s: 32-byte key, a direct push of 33 bytes, so the script
     // shrinks to 130 - 68 + 66 = 128 (+1 prefix = 129). Signatures 2 × (3 +
-    // 7856) = 15718. 1 + 33 + 15718 + 129 = 15881; 164 + 15881 = 16045 WU.
+    // 7856) = 15718. 1 + 33 + 15718 + 129 + control block 34 = 15915;
+    // 164 + 15915 = 16079 WU.
     // Falcon-512: 897-byte key needs OP_PUSHDATA2, 900 bytes per push: script
     // 130 - 68 + 1800 = 1862 (+3 prefix = 1865). Signatures 2 × (3 + 666) =
-    // 1338. 1 + 33 + 1338 + 1865 = 3237; 164 + 3237 = 3401 WU.
+    // 1338. 1 + 33 + 1338 + 1865 + 34 = 3271; 164 + 3271 = 3435 WU.
     let cases = [
-        (ParameterSet::SlhDsa128s, 16045),
-        (ParameterSet::Falcon512, 3401),
+        (ParameterSet::SlhDsa128s, 16079),
+        (ParameterSet::Falcon512, 3435),
     ];
     for (parameter_set, expected) in cases {
         let migration = migrate(&tx, parameter_set.sizes(), &parameter_set.assumptions())
@@ -1214,7 +1222,7 @@ fn p2wsh_contract_near_misses_stay_unmapped_with_their_reason() {
 }
 
 #[test]
-fn p2sh_p2wsh_single_key_script_is_migrated_as_a_contract_keeping_the_redeem_script_scriptsig() {
+fn p2sh_p2wsh_single_key_script_is_migrated_as_a_contract_without_its_redeem_script_scriptsig() {
     let tx = load_fixture("p2sh-p2wsh-pk");
 
     let migration = migrate(
@@ -1224,19 +1232,19 @@ fn p2sh_p2wsh_single_key_script_is_migrated_as_a_contract_keeping_the_redeem_scr
     )
     .expect("valid transaction");
 
-    // Witness as the P2WSH single-key fixture: 109 bytes, migrated to 3743.
-    // Non-witness part: scriptSig unchanged, 0x22 push plus the 34-byte
-    // 0020<32-byte hash> redeem script = 35 bytes, with a 1-byte length prefix:
-    // 36 + 1 + 35 + 4 = 76 bytes = 304 WU.
-    // Input template weight: 304 + 3743 = 4047 WU.
+    // Witness as the P2WSH single-key fixture: 109 bytes, migrated to 3777.
+    // Non-witness part: scriptSig becomes empty (P2MR is native), 41 bytes =
+    // 164 WU. It was a 0x22 push plus the 34-byte 0020<32-byte hash> redeem
+    // script = 35 bytes, 140 WU.
+    // Input template weight: 164 + 3777 = 3941 WU.
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2shP2wshContract, 4047)]
+        vec![Summary::Mapped(BaselineSpendType::P2shP2wshContract, 3941)]
     );
-    // 579 (Oracle) - 109 + 3743 = 4213 WU, vsize ceil(4213 / 4) = 1054.
+    // 579 (Oracle) - 140 - 109 + 3777 = 4107 WU, vsize ceil(4107 / 4) = 1027.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 4213);
-    assert_eq!(total.vsize, 1054);
+    assert_eq!(total.weight, 4107);
+    assert_eq!(total.vsize, 1027);
 }
 
 #[test]
@@ -1254,16 +1262,16 @@ fn p2sh_p2wsh_contract_is_migrated_like_its_p2wsh_form() {
     // CHECKSIGVERIFY <K2> CHECKSIG IFDUP NOTIF <3-byte> CSV ENDIF`]
     // = 1 + 1 + 72 + 79 = 153 bytes.
     // ML-DSA-44: script 78 - 2 × 34 + 2 × 1315 = 2640 (+3 prefix = 2643).
-    //   item count 1 + empty 1 + signature 2423 + 2643 = 5068;
-    //   304 non-witness (redeem script scriptSig) + 5068 = 5372 WU.
+    //   item count 1 + empty 1 + signature 2423 + 2643 + control block 34 = 5102;
+    //   164 non-witness (the redeem script scriptSig goes) + 5102 = 5266 WU.
     assert_eq!(
         summaries(&migration.inputs),
-        vec![Summary::Mapped(BaselineSpendType::P2shP2wshContract, 5372)]
+        vec![Summary::Mapped(BaselineSpendType::P2shP2wshContract, 5266)]
     );
-    // 751 (Oracle) - 153 + 5068 = 5666 WU, vsize ceil(5666 / 4) = 1417.
+    // 751 (Oracle) - 140 - 153 + 5102 = 5560 WU, vsize ceil(5560 / 4) = 1390.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 5666);
-    assert_eq!(total.vsize, 1417);
+    assert_eq!(total.weight, 5560);
+    assert_eq!(total.vsize, 1390);
 }
 
 #[test]
@@ -1763,7 +1771,7 @@ fn every_wallet_spend_migrates_to_the_same_input_weight_for_every_signer() {
 }
 
 #[test]
-fn p2wsh_multisig_input_is_migrated_with_every_public_key_in_the_script() {
+fn p2wsh_multisig_input_is_migrated_to_a_checksigadd_leaf_with_every_public_key() {
     let tx = load_fixture("p2wsh-multisig");
 
     let migration = migrate(
@@ -1773,29 +1781,32 @@ fn p2wsh_multisig_input_is_migrated_with_every_public_key_in_the_script() {
     )
     .expect("valid transaction");
 
-    // ML-DSA-44 2-of-3 witness [dummy, sig, sig, script]:
-    //   item count 1 + dummy 1 (empty item, just its 0x00 length)
+    // ML-DSA-44 2-of-3 witness [sig, sig, empty, leaf, control block]:
+    //   item count 1
     //   + 2 signatures x (3-byte length prefix + 2420) = 4846
-    //   + script: OP_2 1 + 3 keys x (OP_PUSHDATA2 3 + 1312) + OP_3 1
-    //     + OP_CHECKMULTISIG 1 = 3948, plus its 3-byte length prefix = 3951
-    //   = 1 + 1 + 4846 + 3951 = 8799 bytes = 8799 WU.
+    //   + 1 empty item for the key that doesn't sign (just its 0x00 length)
+    //   + leaf: 3 keys x (OP_PUSHDATA2 3 + 1312 + OP_CHECKSIG or
+    //     OP_CHECKSIGADD 1) + OP_2 1 + OP_NUMEQUAL 1 = 3950, plus its 3-byte
+    //     length prefix = 3953
+    //   + control block 1 + 33 = 34
+    //   = 1 + 4846 + 1 + 3953 + 34 = 8835 bytes = 8835 WU.
     // Non-witness part: empty scriptSig, 32 + 4 + 1 + 4 = 41 bytes = 164 WU.
-    // Input template weight: 164 + 8799 = 8963 WU.
+    // Input template weight: 164 + 8835 = 8999 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2wshMultisig(MultisigThreshold { m: 2, n: 3 }),
-            8963,
+            8999,
         )]
     );
 
     // Baseline witness from the fixture: count 1 + dummy 1 + two 71-byte
     // signatures with 1-byte prefixes (72 each) + 105-byte script with a 1-byte
     // prefix (106) = 252 bytes. Stripped size (82) and marker are unchanged, so
-    // migrated weight = 582 (Oracle) - 252 + 8799 = 9129 WU, vsize ceil(9129 / 4) = 2283.
+    // migrated weight = 582 (Oracle) - 252 + 8835 = 9165 WU, vsize ceil(9165 / 4) = 2292.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 9129);
-    assert_eq!(total.vsize, 2283);
+    assert_eq!(total.weight, 9165);
+    assert_eq!(total.vsize, 2292);
 }
 
 #[test]
@@ -1810,17 +1821,18 @@ fn p2wsh_multisig_with_slh_dsa_pushes_its_small_keys_directly() {
     .expect("valid transaction");
 
     // SLH-DSA-128s 2-of-3 witness: signatures 7856 bytes, keys 32 bytes.
-    //   item count 1 + dummy 1
-    //   + 2 signatures x (3-byte length prefix + 7856) = 15718
-    //   + script: OP_2 1 + 3 keys x (direct push 1 + 32) + OP_3 1
-    //     + OP_CHECKMULTISIG 1 = 102, plus its 1-byte length prefix = 103
-    //   = 1 + 1 + 15718 + 103 = 15823 WU.
-    // Input template weight: 164 (non-witness) + 15823 = 15987 WU.
+    //   item count 1 + 2 signatures x (3-byte length prefix + 7856) = 15718
+    //   + empty item 1
+    //   + leaf: 3 keys x (direct push 1 + 32 + check op 1) + OP_2 1
+    //     + OP_NUMEQUAL 1 = 104, plus its 1-byte length prefix = 105
+    //   + control block 34
+    //   = 1 + 15718 + 1 + 105 + 34 = 15859 WU.
+    // Input template weight: 164 (non-witness) + 15859 = 16023 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2wshMultisig(MultisigThreshold { m: 2, n: 3 }),
-            15987,
+            16023,
         )]
     );
 }
@@ -1861,43 +1873,76 @@ fn p2wsh_multisig_3_of_5_template_weight() {
     .expect("valid transaction");
 
     // ML-DSA-44 3-of-5 witness:
-    //   item count 1 + dummy 1 + 3 x (3 + 2420) = 7269
-    //   + script: 1 + 5 x (3 + 1312) + 1 + 1 = 6578, plus 3-byte prefix = 6581
-    //   = 1 + 1 + 7269 + 6581 = 13852 WU.
-    // Input template weight: 164 + 13852 = 14016 WU.
+    //   item count 1 + 3 x (3 + 2420) = 7269 + 2 empty items
+    //   + leaf: 5 x (3 + 1312 + 1) + 1 + 1 = 6582, plus 3-byte prefix = 6585
+    //   + control block 34
+    //   = 1 + 7269 + 2 + 6585 + 34 = 13891 WU.
+    // Input template weight: 164 + 13891 = 14055 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2wshMultisig(MultisigThreshold { m: 3, n: 5 }),
-            14016,
+            14055,
         )]
     );
 }
 
 #[test]
-fn p2wsh_multisig_above_16_keys_keeps_its_2_byte_number_push() {
-    let tx = p2wsh_multisig_tx(1, 20);
+fn p2wsh_multisig_m_above_16_keeps_its_2_byte_number_push_and_n_is_not_pushed() {
+    // ML-DSA-44, 20 keys: 20 x (3 + 1312 + 1) = 26320 bytes of leaf before the
+    // threshold. No number says there are 20 keys.
+    // 1-of-20: leaf 26320 + OP_1 1 + OP_NUMEQUAL 1 = 26322, plus 3-byte prefix
+    //   = 26325. 1 + 2423 + 19 empty items + 26325 + 34 = 28802 WU.
+    //   164 + 28802 = 28966 WU.
+    // 17-of-20: 17 is above OP_16, so it is pushed as 0x01 0x11 (2 bytes): leaf
+    //   26320 + 2 + 1 = 26323, plus 3-byte prefix = 26326.
+    //   1 + 17 x 2423 + 3 empty items + 26326 + 34 = 67555 WU.
+    //   164 + 67555 = 67719 WU.
+    for (m, expected) in [(1, 28966), (17, 67719)] {
+        let migration = migrate(
+            &p2wsh_multisig_tx(m, 20),
+            ParameterSet::MlDsa44.sizes(),
+            &ParameterSet::MlDsa44.assumptions(),
+        )
+        .expect("valid transaction");
+        assert_eq!(
+            summaries(&migration.inputs),
+            vec![Summary::Mapped(
+                BaselineSpendType::P2wshMultisig(MultisigThreshold { m, n: 20 }),
+                expected,
+            )]
+        );
+    }
+}
 
-    let migration = migrate(
-        &tx,
-        ParameterSet::MlDsa44.sizes(),
-        &ParameterSet::MlDsa44.assumptions(),
-    )
-    .expect("valid transaction");
-
-    // ML-DSA-44 1-of-20 witness. 20 is above OP_16, so the script pushes it as
-    // 0x01 0x14 (2 bytes) and the literal swap keeps that encoding.
-    //   item count 1 + dummy 1 + 1 x (3 + 2420) = 2423
-    //   + script: OP_1 1 + 20 x (3 + 1312) + 2 + 1 = 26304, plus 3-byte prefix = 26307
-    //   = 1 + 1 + 2423 + 26307 = 28732 WU.
-    // Input template weight: 164 + 28732 = 28896 WU.
-    assert_eq!(
-        summaries(&migration.inputs),
-        vec![Summary::Mapped(
-            BaselineSpendType::P2wshMultisig(MultisigThreshold { m: 1, n: 20 }),
-            28896,
-        )]
-    );
+#[test]
+fn multisig_2_of_3_with_secp256k1_costs_more_than_p2wsh_today_not_less() {
+    // Three keys of 32 bytes, two signatures of 64:
+    //   leaf 3 x (1 + 32 + 1) + OP_2 1 + OP_NUMEQUAL 1 = 104, plus prefix = 105
+    //   1 + 2 x (1 + 64) + empty 1 + 105 + 34 = 271; 164 + 271 = 435 WU,
+    // whatever the wrapper. P2WSH weighs 416 today: 164 + the 252-byte witness.
+    for fixture in ["p2wsh-multisig", "p2sh-p2wsh-multisig", "p2sh-multisig"] {
+        let migration = migrate(
+            &load_fixture(fixture),
+            ProposalSigner::Secp256k1.sizes(),
+            &[],
+        )
+        .expect("valid transaction");
+        let [
+            InputResult::Mapped {
+                template_weight,
+                baseline_weight,
+                ..
+            },
+        ] = migration.inputs[..]
+        else {
+            panic!("{fixture}: one mapped input");
+        };
+        assert_eq!(template_weight, 435, "{fixture}");
+        if fixture == "p2wsh-multisig" {
+            assert_eq!(baseline_weight, 416);
+        }
+    }
 }
 
 #[test]
@@ -2036,7 +2081,7 @@ fn p2wsh_multisig_near_misses_are_contracts_or_unmapped() {
 }
 
 #[test]
-fn p2sh_p2wsh_multisig_is_migrated_keeping_the_redeem_script_scriptsig() {
+fn p2sh_p2wsh_multisig_loses_its_redeem_script_scriptsig_because_p2mr_is_native() {
     let tx = load_fixture("p2sh-p2wsh-multisig");
 
     let migration = migrate(
@@ -2046,26 +2091,25 @@ fn p2sh_p2wsh_multisig_is_migrated_keeping_the_redeem_script_scriptsig() {
     )
     .expect("valid transaction");
 
-    // Witness: 8799 WU, the same 2-of-3 ML-DSA-44 witness as the P2WSH case.
-    // Non-witness part: scriptSig is unchanged, a 0x22 push opcode plus the
-    // 34-byte 0020<32-byte hash> redeem script = 35 bytes, with a 1-byte length
-    // prefix: 32 + 4 + 1 + 35 + 4 = 76 bytes = 304 WU.
-    // Input template weight: 304 + 8799 = 9103 WU.
+    // Witness: 8835 WU, the same 2-of-3 ML-DSA-44 witness as the P2WSH case.
+    // Non-witness part: scriptSig becomes empty, 41 bytes = 164 WU. It was a
+    // 0x22 push opcode plus the 34-byte 0020<32-byte hash> redeem script = 35 bytes.
+    // Input template weight: 164 + 8835 = 8999 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2shP2wshMultisig(MultisigThreshold { m: 2, n: 3 }),
-            9103,
+            8999,
         )]
     );
 
     // Oracle: weight 722, size 371, so stripped size (722 - 371) / 3 = 117 and
     // the baseline witness is 371 - 117 - 2 (marker, flag) = 252 bytes.
-    // Migrated: stripped 117 unchanged, total 117 + 2 + 8799 = 8918,
-    // weight 3 x 117 + 8918 = 9269 WU, vsize ceil(9269 / 4) = 2318.
+    // Migrated: stripped 117 - 35 = 82, total 82 + 2 + 8835 = 8919,
+    // weight 3 x 82 + 8919 = 9165 WU, vsize ceil(9165 / 4) = 2292.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 9269);
-    assert_eq!(total.vsize, 2318);
+    assert_eq!(total.weight, 9165);
+    assert_eq!(total.vsize, 2292);
 }
 
 #[test]
@@ -2105,14 +2149,14 @@ fn p2sh_multisig_moves_signatures_and_script_into_the_witness() {
     )
     .expect("valid transaction");
 
-    // Witness: 8799 WU, the same 2-of-3 ML-DSA-44 witness as the P2WSH case.
+    // Witness: 8835 WU, the same 2-of-3 ML-DSA-44 witness as the P2WSH case.
     // Non-witness part: scriptSig becomes empty, 41 bytes = 164 WU.
-    // Input template weight: 164 + 8799 = 8963 WU.
+    // Input template weight: 164 + 8835 = 8999 WU.
     assert_eq!(
         summaries(&migration.inputs),
         vec![Summary::Mapped(
             BaselineSpendType::P2shMultisig(MultisigThreshold { m: 2, n: 3 }),
-            8963,
+            8999,
         )]
     );
 
@@ -2120,11 +2164,11 @@ fn p2sh_multisig_moves_signatures_and_script_into_the_witness() {
     // 0xfc = 252 bytes (OP_0, two 71-byte signatures with 1-byte pushes, and the
     // 105-byte script behind OP_PUSHDATA1 0x69), after a 1-byte length prefix
     // that stays as 0x00. Migrated stripped size: 334 - 252 = 82. The
-    // transaction gains the 2-byte marker and flag: total 82 + 2 + 8799 = 8883,
-    // weight 3 x 82 + 8883 = 9129 WU, vsize ceil(9129 / 4) = 2283.
+    // transaction gains the 2-byte marker and flag: total 82 + 2 + 8835 = 8919,
+    // weight 3 x 82 + 8919 = 9165 WU, vsize ceil(9165 / 4) = 2292.
     let total = migration.migrated.expect("every input is mapped");
-    assert_eq!(total.weight, 9129);
-    assert_eq!(total.vsize, 2283);
+    assert_eq!(total.weight, 9165);
+    assert_eq!(total.vsize, 2292);
 }
 
 #[test]
@@ -2206,39 +2250,45 @@ fn mentions(assumptions: &[String], needles: &[&str]) -> bool {
         .any(|a| needles.iter().all(|needle| a.contains(needle)))
 }
 
-#[test]
-fn multisig_inputs_state_the_script_limit_and_checkmultisig_layout_assumptions() {
-    let tx = load_fixture("p2wsh-multisig");
-
-    let migration = migrate(
-        &tx,
+/// The assumptions `migrate` states for a Fixture at ML-DSA-44.
+fn fixture_assumptions(name: &str) -> Vec<String> {
+    migrate(
+        &load_fixture(name),
         ParameterSet::MlDsa44.sizes(),
         &ParameterSet::MlDsa44.assumptions(),
     )
-    .expect("valid transaction");
-
-    let assumptions = &migration.assumptions;
-    assert!(mentions(assumptions, &["10,000-byte script", "soft fork"]));
-    assert!(mentions(assumptions, &["OP_CHECKMULTISIG", "dummy"]));
-    // P2WSH has no scriptSig to move, so the P2SH assumption doesn't apply.
-    assert!(!mentions(assumptions, &["P2SH"]));
+    .expect("valid transaction")
+    .assumptions
 }
 
 #[test]
-fn p2sh_multisig_inputs_state_that_the_script_moves_into_the_witness() {
-    let key = [2u8; 33];
-    let signature = der_signature(72);
-    let script = multisig_script(&op_n(1), &[&key], &op_n(1));
-    let tx = legacy_tx_with_script_sig(&p2sh_multisig_script_sig(&[&signature], &script));
-
-    let migration = migrate(
-        &tx,
-        ParameterSet::MlDsa44.sizes(),
-        &ParameterSet::MlDsa44.assumptions(),
-    )
-    .expect("valid transaction");
-
-    assert!(mentions(&migration.assumptions, &["P2SH", "witness"]));
+fn multisig_inputs_state_the_p2mr_checksigadd_leaf_they_migrate_to() {
+    for fixture in ["p2wsh-multisig", "p2sh-p2wsh-multisig", "p2sh-multisig"] {
+        let assumptions = fixture_assumptions(fixture);
+        assert!(
+            mentions(
+                &assumptions,
+                &[
+                    "P2WSH, P2SH-P2WSH and P2SH multisig",
+                    "depth-one P2MR leaf",
+                    "BIP 360",
+                    "empty scriptSig",
+                    "OP_CHECKSIGADD",
+                    "OP_NUMEQUAL",
+                    "empty witness item",
+                ]
+            ),
+            "{fixture}: {assumptions:?}"
+        );
+        // Tapscript has no script size limit and no OP_CHECKMULTISIG, so what
+        // the P2WSH layout needed no longer applies.
+        assert!(
+            !mentions(&assumptions, &["10,000-byte script"]),
+            "{fixture}"
+        );
+        assert!(!mentions(&assumptions, &["OP_CHECKMULTISIG"]), "{fixture}");
+        assert!(!mentions(&assumptions, &["contract"]), "{fixture}");
+    }
 }
 
 #[test]
@@ -2307,40 +2357,44 @@ fn p2tr_leaf_inputs_state_how_keys_and_signatures_are_recognized() {
 }
 
 #[test]
-fn p2wsh_contract_inputs_state_the_script_limit_and_how_keys_and_signatures_are_recognized() {
-    let tx = load_fixture("p2wsh-contract-claim");
-
-    let migration = migrate(
-        &tx,
-        ParameterSet::MlDsa44.sizes(),
-        &ParameterSet::MlDsa44.assumptions(),
-    )
-    .expect("valid transaction");
-
-    let assumptions = &migration.assumptions;
-    assert!(mentions(assumptions, &["10,000-byte script", "soft fork"]));
-    assert!(mentions(
-        assumptions,
-        &["P2WSH contract", "key-shaped push", "strict-DER"]
-    ));
-    // No OP_CHECKMULTISIG in this contract's script.
-    assert!(!mentions(assumptions, &["OP_CHECKMULTISIG"]));
+fn contract_inputs_state_that_they_stay_one_leaf_and_how_keys_and_signatures_are_recognized() {
+    for fixture in ["p2wsh-contract-claim", "p2sh-p2wsh-contract"] {
+        let assumptions = fixture_assumptions(fixture);
+        assert!(
+            mentions(
+                &assumptions,
+                &[
+                    "P2WSH and P2SH-P2WSH contract",
+                    "depth-one P2MR leaf",
+                    "BIP 360",
+                    "empty scriptSig",
+                    "one leaf",
+                    "overstates",
+                ]
+            ),
+            "{fixture}: {assumptions:?}"
+        );
+        assert!(
+            mentions(
+                &assumptions,
+                &["P2WSH contract", "key-shaped push", "strict-DER"]
+            ),
+            "{fixture}"
+        );
+        assert!(
+            !mentions(&assumptions, &["10,000-byte script"]),
+            "{fixture}"
+        );
+        // Neither script uses OP_CHECKMULTISIG.
+        assert!(!mentions(&assumptions, &["OP_CHECKMULTISIG"]), "{fixture}");
+    }
 }
 
 #[test]
-fn p2wsh_contract_with_checkmultisig_inside_also_states_the_checkmultisig_layout() {
-    let tx = load_fixture("p2wsh-contract-checkmultisig");
-
-    let migration = migrate(
-        &tx,
-        ParameterSet::MlDsa44.sizes(),
-        &ParameterSet::MlDsa44.assumptions(),
-    )
-    .expect("valid transaction");
-
+fn contract_with_checkmultisig_inside_states_that_it_stands_in_for_checksigadd() {
     assert!(mentions(
-        &migration.assumptions,
-        &["OP_CHECKMULTISIG", "dummy"]
+        &fixture_assumptions("p2wsh-contract-checkmultisig"),
+        &["OP_CHECKMULTISIG", "stands in for", "OP_CHECKSIGADD"]
     ));
 }
 
@@ -2373,7 +2427,8 @@ fn single_key_migrations_do_not_state_multisig_assumptions() {
     .expect("valid transaction");
 
     assert!(!mentions(&migration.assumptions, &["OP_CHECKMULTISIG"]));
-    assert!(!mentions(&migration.assumptions, &["10,000-byte script"]));
+    assert!(!mentions(&migration.assumptions, &["OP_CHECKSIGADD"]));
+    assert!(!mentions(&migration.assumptions, &["contract"]));
     assert!(!mentions(&migration.assumptions, &["Merkle root"]));
 }
 
@@ -2586,14 +2641,14 @@ fn wallet_spends_state_the_p2mr_leaf_spend_they_migrate_to() {
         );
     }
 
-    // No wallet spend, so the assumption doesn't apply.
+    // No Wallet spend, so the assumption doesn't apply.
     let migration = migrate(
         &load_fixture("p2wsh-multisig"),
         ParameterSet::MlDsa44.sizes(),
         &ParameterSet::MlDsa44.assumptions(),
     )
     .expect("valid transaction");
-    assert!(!mentions(&migration.assumptions, &["P2MR"]));
+    assert!(!mentions(&migration.assumptions, &["P2WPKH"]));
 }
 
 #[test]
@@ -2855,7 +2910,7 @@ fn mapped_tx_with_removable_weight() -> impl Strategy<Value = (Vec<u8>, u64)> {
             (tx, removable)
         });
 
-    // m-of-n with 1 <= m <= n <= 16; the whole baseline witness is removable.
+    // m-of-n with 1 <= m <= n <= 16; the whole baseline input is removable.
     let witness_multisig_strategy =
         (1u8..=16, 0u8..16, any::<bool>()).prop_map(|(n, m_offset, wrapped)| {
             let m = 1 + m_offset % n;
@@ -2868,7 +2923,9 @@ fn mapped_tx_with_removable_weight() -> impl Strategy<Value = (Vec<u8>, u64)> {
             // Items as built by multisig_witness_tx: empty dummy, m 72-byte
             // signatures, and the script of n 34-byte key pushes plus 3 opcodes.
             let script_len = 3 + 34 * u64::from(n);
-            let removable = compact_size_weight(u64::from(m) + 2)
+            // P2SH-P2WSH also loses its 35-byte scriptSig, at 4 WU/byte.
+            let removable = if wrapped { 4 * 35 } else { 0 }
+                + compact_size_weight(u64::from(m) + 2)
                 + 1
                 + u64::from(m) * (1 + 72)
                 + compact_size_weight(script_len)
@@ -2958,17 +3015,17 @@ fn one_input_spend_is_priced_under_each_regime() {
 
 #[test]
 fn multisig_spend_counts_every_pq_signature_under_each_regime() {
-    // 2-of-3 P2WSH multisig Fixture at ML-DSA-44: migrated weight 9,129 today,
-    // two signatures, 4,840 bytes.
-    // (b) 9,129 - 4,840 + ceil(4 x 4,840 / 6) = 9,129 - 4,840 + 3,227 = 7,516.
-    // (c) 9,129 - 2 x 2,423 = 4,283; the item count goes 4 -> 2. pqdata
+    // 2-of-3 P2WSH multisig Fixture at ML-DSA-44: migrated weight 9,165 today,
+    // two signatures (the empty item counts 0), 4,840 bytes.
+    // (b) 9,165 - 4,840 + ceil(4 x 4,840 / 6) = 9,165 - 4,840 + 3,227 = 7,552.
+    // (c) 9,165 - 2 x 2,423 = 4,319; the item count goes 5 -> 3. pqdata
     // 2 x 2,423 = 4,846.
     assert_eq!(
         regime_weights(&load_fixture("p2wsh-multisig")),
         vec![
-            Some((9129, 2283, 0)),
-            Some((7516, 1879, 0)),
-            Some((4283, 1071, 4846)),
+            Some((9165, 2292, 0)),
+            Some((7552, 1888, 0)),
+            Some((4319, 1080, 4846)),
         ]
     );
 }
@@ -3006,16 +3063,16 @@ fn legacy_spend_with_no_signature_costs_the_same_under_every_regime() {
 #[test]
 fn contract_spend_counts_each_signature_it_swaps_under_each_regime() {
     // `p2wsh-contract-claim` Fixture at ML-DSA-44: two ECDSA signatures and a
-    // preimage on the stack, migrated weight 7,905 today, so S = 4,840.
-    // (b) 7,905 - 4,840 + ceil(4 x 4,840 / 6) = 3,065 + 3,227 = 6,292.
-    // (c) 7,905 - 2 x 2,423 = 3,059; the preimage stays in the witness.
+    // preimage on the stack, migrated weight 7,939 today, so S = 4,840.
+    // (b) 7,939 - 4,840 + ceil(4 x 4,840 / 6) = 3,099 + 3,227 = 6,326.
+    // (c) 7,939 - 2 x 2,423 = 3,093; the preimage stays in the witness.
     // pqdata 2 x 2,423 = 4,846.
     assert_eq!(
         regime_weights(&load_fixture("p2wsh-contract-claim")),
         vec![
-            Some((7905, 1977, 0)),
-            Some((6292, 1573, 0)),
-            Some((3059, 765, 4846)),
+            Some((7939, 1985, 0)),
+            Some((6326, 1582, 0)),
+            Some((3093, 774, 4846)),
         ]
     );
 }

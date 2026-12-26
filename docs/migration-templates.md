@@ -74,24 +74,18 @@ All four become the same spend: a depth-1 leaf of a P2MR output (BIP 360), the i
 - Leaf: a push of `PK`, then `OP_CHECKSIG`.
 - Control block: 33 bytes, the control byte plus one 32-byte sibling hash. Depth 1 because a realistic output has a second, fallback leaf. There is no original tree to keep the depth of, unlike the script-path templates below.
 
-### P2WSH multisig
+### Multisig: P2WSH, P2SH-P2WSH and P2SH
 
-Today: witness `[<empty>, sig_1 … sig_m, script]`, script `OP_m <key_1> … <key_n> OP_n OP_CHECKMULTISIG`.
+Today: `[<empty>, sig_1 … sig_m, script]`, script `OP_m <key_1> … <key_n> OP_n OP_CHECKMULTISIG`. P2WSH and P2SH-P2WSH carry these as the witness, with 33-byte keys. P2SH carries them as scriptSig pushes (`OP_0 <sig_1> … <sig_m> <script push>`), with 33 or 65-byte keys.
 
-- scriptSig: unchanged (empty).
-- Witness: `[<empty>, SIG × m, script']`, where `script'` is `OP_m`, then n pushes of `PK`, then `OP_n`, then `OP_CHECKMULTISIG`. `OP_m` and `OP_n` keep their original encoding (1 byte for 1 to 16, `01 xx` for 17 to 20).
+All three become the same spend, a depth-1 leaf of a P2MR output, for the same reasons as Wallet spends: there is no tree today, and a realistic output has a second, fallback leaf.
 
-### P2SH-P2WSH multisig
+- scriptSig: empty. P2SH-P2WSH loses its one push of `0020<32 bytes>` (35 bytes) and P2SH its signatures and script.
+- Witness: `[SIG × m, <empty> × (n − m), leaf, control block]`, so n + 2 items. Each key takes one stack item: a signature, or an empty item if it doesn't sign. There is no dummy item. Which positions are empty depends on who signs and doesn't change the size.
+- Leaf: a push of `PK` then `OP_CHECKSIG`, then a push of `PK` and `OP_CHECKSIGADD` for each of the other n − 1 keys, then `OP_m OP_NUMEQUAL`. `OP_m` keeps its original encoding (1 byte for 1 to 16, `01 xx` for 17 to 20). There is no `OP_n`. Every key, 33 or 65 bytes, becomes `PK`.
+- Control block: 33 bytes, as for Wallet spends.
 
-- scriptSig: unchanged (the one push of `0020<32 bytes>`).
-- Witness: as P2WSH multisig.
-
-### P2SH multisig
-
-Today: no witness; scriptSig `OP_0 <sig_1> … <sig_m> <script push>`, with 33 or 65-byte keys in the script.
-
-- scriptSig: becomes empty.
-- Witness: as P2WSH multisig, built from the script in the last scriptSig push. Every key, 33 or 65 bytes, becomes `PK`.
+This is the form the Hashstone draft `bip-tapscript-c2.md` uses, and the `multi_a` leaf P2TR script-path multi-key already prices. Tapscript disables `OP_CHECKMULTISIG`, so its layout can't carry over.
 
 ### P2TR script-path single-key
 
@@ -117,26 +111,28 @@ Which signature belongs to which key doesn't matter: the size depends only on ho
 
 Worked example, the `p2tr-multi-a` Fixture at ML-DSA-44: `multi_a(2,A,B,C)` signed by 2 of the 3 keys, witness `[<64>, <64>, <empty>, leaf, control block]`. The leaf is `20 <A> ac 20 <B> ba 20 <C> ba 52 9c`, 104 bytes. The control block is 33 bytes (k = 0). leaf' = 104 − 3 × 33 + 3 × (3 + 1,312) = 3,950. control block' = 1. Witness = 1 + 2 × (3 + 2,420) + 1 + (3 + 3,950) + (1 + 1) = 8,803. Template weight = 4 × 41 + 8,803 = 8,967.
 
-### P2WSH contract
+### Contract: P2WSH and P2SH-P2WSH
 
 Today: witness `[stack items…, script]`.
 
-- scriptSig: unchanged (empty).
+Both become the same spend, one depth-1 leaf of a P2MR output.
+
+- scriptSig: empty. P2SH-P2WSH loses its one push of `0020<32 bytes>` (35 bytes).
 - Script: every direct push (opcode `0x01` to `0x4b`) that is key-shaped becomes a push of `PK`. Every other byte is unchanged, including keys pushed with `OP_PUSHDATA1`/`2`.
 - Stack items (every witness item before the script):
   - key-shaped: becomes `PK` bytes;
   - otherwise a strict-DER signature: becomes `SIG` bytes;
   - otherwise unchanged (preimages, hashes, empty items, selectors).
-- Witness: `[stack items', script']`.
+- Control block: 33 bytes, as for Wallet spends.
+- Witness: `[stack items', script', control block]`. `script'` is the leaf.
+
+The whole script stays one leaf. A wallet would more likely give each branch its own leaf and reveal only the one it spends, but that means redesigning each contract, so this overstates any contract that would be split.
+
+`OP_CHECKMULTISIG(VERIFY)` and its dummy item are carried like every other byte. Tapscript disables both opcodes, so here they stand in for the `OP_CHECKSIGADD` form, which is 2n − m − 2 WU larger for an m-of-n up to 16 keys (2 WU for a 2-of-3).
 
 **Key-shaped**: 33 bytes starting `02` or `03`, or 65 bytes starting `04`.
 
 **Strict-DER signature**: the item is `30 L 02 Lr <r> 02 Ls <s> <sighash>`, where the item is 9 to 73 bytes long, `Lr` and `Ls` are each at least 1, `L = Lr + Ls + 4`, and the item is `L + 3` bytes: the lengths account for every byte, with the sighash byte last. This is BIP66's layout only: its rules against negative or zero-padded integers are not checked.
-
-### P2SH-P2WSH contract
-
-- scriptSig: unchanged (the one push of `0020<32 bytes>`).
-- Witness: as P2WSH contract.
 
 ## Worked checks
 
@@ -147,7 +143,9 @@ Figures from the tickets, re-derived from the rules above.
 - **P2WPKH, P-521**: leaf = 1 + 66 + 1 = 68. Witness = 1 + (1 + 132) + (1 + 68) + (1 + 33) = 237. Template weight = 164 + 237 = 401.
 - **P2WPKH, P-521 + SHRINCS k=1**: leaf = 2 + 115 + 1 = 118. Witness = 1 + (3 + 679) + (1 + 118) + (1 + 33) = 836. Template weight = 164 + 836 = 1,000.
 
-- **P2WSH multisig 2-of-3, ML-DSA-44** (Fixture `p2wsh-multisig`, empty scriptSig, so 41 non-witness bytes): `script'` = 1 + 3 × (3 + 1,312) + 1 + 1 = 3,948 bytes, a 3-byte prefix. Witness = 1 (count) + 1 (empty dummy, length 0) + 2 × (3 + 2,420) + (3 + 3,948) = 8,799. Template weight = 4 × 41 + 8,799 = 8,963.
+- **Multisig 2-of-3, ML-DSA-44** (Fixture `p2wsh-multisig`): leaf = 3 × (3 + 1,312 + 1) + 1 + 1 = 3,950 bytes, a 3-byte prefix. Witness = 1 (count) + 2 × (3 + 2,420) + 1 (empty item) + (3 + 3,950) + (1 + 33) = 8,835. Template weight = 4 × 41 + 8,835 = 8,999. The P2SH-P2WSH and P2SH forms come out the same.
+- **Multisig 2-of-3, secp256k1**: leaf = 3 × (1 + 32 + 1) + 1 + 1 = 104. Witness = 1 + 2 × (1 + 64) + 1 + (1 + 104) + (1 + 33) = 271. Template weight = 164 + 271 = 435.
+- **Contract, ML-DSA-44** (Fixture `p2wsh-pk`, stack one signature, script `21<key>ac`): script' = 3 + 1,312 + 1 = 1,316. Witness = 1 + (3 + 2,420) + (3 + 1,316) + (1 + 33) = 3,777. Template weight = 164 + 3,777 = 3,941, the same as a Wallet spend, since it is the same leaf.
 - **P2TR script-path single-key, ML-DSA-44** (Fixture `p2tr-scriptpath`, leaf `20<key>ac`, control block 33 bytes, so k = 0): leaf' = 3 + 1,312 + 1 = 1,316. control block' = 1. Witness = 1 + (3 + 2,420) + (3 + 1,316) + (1 + 1) = 3,745.
 
 ## Transaction shape
@@ -205,7 +203,7 @@ How `migrate` and `aggregate` price a real migrated transaction under each Prici
 
 - P2WPKH, P2SH-P2WPKH, P2PKH, P2TR key-path: one.
 - P2TR script-path single-key and multi-key: one per signature it swaps (each 64 or 65-byte stack item). Empty slots count 0, so a single-key leaf spent with an empty signature has none.
-- P2WSH, P2SH-P2WSH and P2SH multisig: m, every signature counts.
+- P2WSH, P2SH-P2WSH and P2SH multisig: m, every signature counts. The n − m empty items count 0.
 - P2WSH and P2SH-P2WSH contract: one per signature it swaps (each strict-DER stack item).
 - Pay-to-anchor, coinbase: none.
 
@@ -218,7 +216,7 @@ How `migrate` and `aggregate` price a real migrated transaction under each Prici
 
 `aggregate` sums each regime over the fully mapped transactions, as it sums the migrated total: vsize and fee per transaction, each rounded up on its own. Blocks needed = max(Σ weight / 4,000,000, Σ pqdata bytes / 10,000,000).
 
-Worked check, the `p2wsh-multisig` Fixture (2-of-3) at ML-DSA-44: migrated 9,129 WU, S = 4,840. (b) 9,129 − 4,840 + ⌈19,360 / 6⌉ = 4,289 + 3,227 = 7,516. (c) 9,129 − 2 × 2,423 = 4,283 WU (the item count goes 4 → 2, still 1 byte), pqdata 2 × 2,423 = 4,846.
+Worked check, the `p2wsh-multisig` Fixture (2-of-3) at ML-DSA-44: migrated 9,165 WU, S = 4,840. (b) 9,165 − 4,840 + ⌈19,360 / 6⌉ = 4,325 + 3,227 = 7,552. (c) 9,165 − 2 × 2,423 = 4,319 WU (the item count goes 5 → 3, still 1 byte), pqdata 2 × 2,423 = 4,846.
 
 ## Move layouts
 

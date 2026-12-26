@@ -79,6 +79,9 @@ NOT_POST_QUANTUM = {"secp256k1", "p521"}
 
 OP_0, OP_PUSHDATA1, OP_PUSHDATA2, OP_PUSHDATA4 = 0x00, 0x4C, 0x4D, 0x4E
 OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKMULTISIG, OP_CHECKSIGADD = 0xAC, 0xAD, 0xAE, 0xBA
+OP_NUMEQUAL = 0x9C
+# A depth-1 P2MR leaf's control block: control byte, then one sibling hash.
+DEPTH_ONE_CONTROL_BLOCK = b"\xc0" + bytes(32)
 
 # No-op template with no arithmetic to catch; no Fixture records one (ticket 21, decision 9).
 ALLOWED_UNCOMPARED = {"pay-to-anchor"}
@@ -234,26 +237,32 @@ def is_strict_der(item: bytes) -> bool:
 def migrate_wallet_spend(sig: bytes, pk: bytes) -> tuple[bytes, list[bytes]]:
     """A depth-1 P2MR leaf spend: empty scriptSig, witness `[SIG, leaf, control block]`."""
     leaf = push(pk) + bytes([OP_CHECKSIG])
-    control_block = b"\xc0" + bytes(32)  # control byte, then one sibling hash
-    return b"", [sig, leaf, control_block]
+    return b"", [sig, leaf, DEPTH_ONE_CONTROL_BLOCK]
 
 
-def migrate_multisig(script: bytes, m: int, n: int, sig: bytes, pk: bytes) -> list[bytes]:
-    """Witness `[<empty>, SIG × m, script']`; OP_m and OP_n keep their original encoding."""
+def migrate_multisig(script: bytes, spend: dict, sig: bytes, pk: bytes) -> tuple[bytes, list[bytes]]:
+    """Empty scriptSig, witness `[SIG × m, <empty> × (n − m), leaf, control block]`.
+
+    `script` is today's `OP_m <keys> OP_n OP_CHECKMULTISIG`; OP_m keeps its original encoding.
+    """
+    m, n = spend["threshold"]["m"], spend["threshold"]["n"]
     ops = script_ops(script)
     if len(ops) != n + 3 or ops[-1][0] != OP_CHECKMULTISIG:
         raise ValueError(f"script is not OP_m <{n} keys> OP_n OP_CHECKMULTISIG")
-    new_script = ops[0][1] + push(pk) * n + ops[-2][1] + bytes([OP_CHECKMULTISIG])
-    return [b""] + [sig] * m + [new_script]
+    first_key = push(pk) + bytes([OP_CHECKSIG])
+    other_key = push(pk) + bytes([OP_CHECKSIGADD])
+    leaf = first_key + other_key * (n - 1) + ops[0][1] + bytes([OP_NUMEQUAL])
+    return b"", [sig] * m + [b""] * (n - m) + [leaf, DEPTH_ONE_CONTROL_BLOCK]
 
 
-def migrate_contract(witness: list[bytes], sig: bytes, pk: bytes) -> list[bytes]:
+def migrate_contract(witness: list[bytes], sig: bytes, pk: bytes) -> tuple[bytes, list[bytes]]:
+    """Empty scriptSig, witness `[stack items', script', control block]`: the script is the leaf."""
     *stack, script = witness
     new_script = b"".join(
         push(pk) if 0x01 <= op <= 0x4B and is_key_shaped(data) else raw for op, raw, data in script_ops(script)
     )
     new_stack = [pk if is_key_shaped(item) else sig if is_strict_der(item) else item for item in stack]
-    return new_stack + [new_script]
+    return b"", new_stack + [new_script, DEPTH_ONE_CONTROL_BLOCK]
 
 
 def migrate_leaf(witness: list[bytes], sig: bytes, pk: bytes, multi_key: bool) -> list[bytes]:
@@ -286,10 +295,6 @@ def script_sig_pushes(script_sig: bytes) -> list[bytes]:
     return [data if data is not None else b"" for _, _, data in script_ops(script_sig)]
 
 
-def multisig_threshold(spend: dict) -> tuple[int, int]:
-    return spend["threshold"]["m"], spend["threshold"]["n"]
-
-
 # Baseline spend type label (as pqweight prints it) -> builder taking the input's
 # (scriptSig, witness), its pqweight result and the new signature and key, and returning
 # the migrated (scriptSig, witness).
@@ -300,17 +305,10 @@ TEMPLATES = {
     "P2SH-P2WPKH": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
     "P2TR key-path": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
     "P2PKH": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
-    "P2WSH multisig": lambda script_sig, witness, spend, sig, pk: (
-        script_sig,
-        migrate_multisig(witness[-1], *multisig_threshold(spend), sig, pk),
-    ),
-    "P2SH-P2WSH multisig": lambda script_sig, witness, spend, sig, pk: (
-        script_sig,
-        migrate_multisig(witness[-1], *multisig_threshold(spend), sig, pk),
-    ),
-    "P2SH multisig": lambda script_sig, witness, spend, sig, pk: (
-        b"",
-        migrate_multisig(script_sig_pushes(script_sig)[-1], *multisig_threshold(spend), sig, pk),
+    "P2WSH multisig": lambda script_sig, witness, spend, sig, pk: migrate_multisig(witness[-1], spend, sig, pk),
+    "P2SH-P2WSH multisig": lambda script_sig, witness, spend, sig, pk: migrate_multisig(witness[-1], spend, sig, pk),
+    "P2SH multisig": lambda script_sig, witness, spend, sig, pk: migrate_multisig(
+        script_sig_pushes(script_sig)[-1], spend, sig, pk
     ),
     "P2TR script-path single-key": lambda script_sig, witness, spend, sig, pk: (
         script_sig,
@@ -320,11 +318,8 @@ TEMPLATES = {
         script_sig,
         migrate_leaf(witness, sig, pk, multi_key=True),
     ),
-    "P2WSH contract": lambda script_sig, witness, spend, sig, pk: (script_sig, migrate_contract(witness, sig, pk)),
-    "P2SH-P2WSH contract": lambda script_sig, witness, spend, sig, pk: (
-        script_sig,
-        migrate_contract(witness, sig, pk),
-    ),
+    "P2WSH contract": lambda script_sig, witness, spend, sig, pk: migrate_contract(witness, sig, pk),
+    "P2SH-P2WSH contract": lambda script_sig, witness, spend, sig, pk: migrate_contract(witness, sig, pk),
 }
 
 
