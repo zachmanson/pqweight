@@ -148,12 +148,13 @@ pub enum BaselineSpendType {
     Coinbase,
     /// Empty scriptSig, witness `[dummy, m signatures, OP_CHECKMULTISIG script]`.
     /// Migrates to a P2MR leaf that checks each key with `OP_CHECKSIG` or
-    /// `OP_CHECKSIGADD` (see [`multisig_witness_size`]), as the two below do.
+    /// `OP_CHECKSIGADD` (see [`multisig_witness_size`]).
     P2wshMultisig(MultisigThreshold),
     /// scriptSig is one push of `0020<32-byte script hash>`, witness as for
-    /// P2WSH multisig.
+    /// P2WSH multisig. Migrates as [`Self::P2wshMultisig`] does.
     P2shP2wshMultisig(MultisigThreshold),
     /// Empty witness, scriptSig of pushes `[OP_0, m signatures, redeem script]`.
+    /// Migrates as [`Self::P2wshMultisig`] does.
     P2shMultisig(MultisigThreshold),
     /// Empty scriptSig, witness `[stack items, leaf, control block]` whose leaf
     /// is a **Single-key leaf**. Migrates to a new key in the leaf, a new
@@ -397,7 +398,7 @@ const MULTISIG_ASSUMPTION: &str = "P2WSH, P2SH-P2WSH and P2SH multisig spends mi
 
 /// Assumption stated when any input is a P2WSH or P2SH-P2WSH contract spend
 /// (new-key-types spec, decisions 11 and 13).
-const CONTRACT_LEAF_ASSUMPTION: &str = "P2WSH and P2SH-P2WSH contract spends migrate to a depth-one P2MR leaf spend (BIP 360) with an empty scriptSig; the whole script stays one leaf, which overstates any contract whose branches would be split into separate leaves";
+const CONTRACT_LEAF_ASSUMPTION: &str = "P2WSH and P2SH-P2WSH contract spends migrate to a depth-one P2MR leaf spend (BIP 360) with an empty scriptSig; the whole script stays one leaf, which usually overstates a contract whose branches would be split into separate leaves";
 
 /// Assumption stated when any contract script uses `OP_CHECKMULTISIG(VERIFY)`
 /// (new-key-types spec, decision 14).
@@ -854,15 +855,14 @@ impl LeafSpend<'_> {
     /// keeping the leaf-version byte and the Merkle path (empty for a
     /// single-leaf tree). Every other byte is unchanged.
     fn migrated_witness_size(&self, sizes: SignatureSizes) -> u64 {
-        let item = |len: u64| compact_size_len(len) + len;
         let stack: u64 = self
             .stack
             .iter()
             .map(|stack_item| {
                 if is_schnorr_signature(stack_item) {
-                    item(sizes.signature)
+                    item_size(sizes.signature)
                 } else {
-                    item(stack_item.len() as u64)
+                    item_size(stack_item.len() as u64)
                 }
             })
             .sum();
@@ -872,7 +872,7 @@ impl LeafSpend<'_> {
             + keys * (push_opcode_len(public_key) + public_key);
         let control_block = 1 + 32 * self.merkle_path_hashes as u64;
         let item_count = compact_size_len(self.stack.len() as u64 + 2);
-        item_count + stack + item(leaf) + item(control_block)
+        item_count + stack + item_size(leaf) + item_size(control_block)
     }
 }
 
@@ -1021,18 +1021,17 @@ impl ContractSpend<'_> {
     /// public key (on the stack or pushed in the script) a new public key. Every
     /// other byte is unchanged, and the whole script is one leaf.
     fn migrated_witness_size(&self, sizes: SignatureSizes) -> u64 {
-        let item = |len: u64| compact_size_len(len) + len;
         let public_key = sizes.public_key;
         let stack: u64 = self
             .stack
             .iter()
             .map(|stack_item| {
                 if is_strict_der_signature(stack_item) {
-                    item(sizes.signature)
+                    item_size(sizes.signature)
                 } else if is_public_key(stack_item) {
-                    item(public_key)
+                    item_size(public_key)
                 } else {
-                    item(stack_item.len() as u64)
+                    item_size(stack_item.len() as u64)
                 }
             })
             .sum();
@@ -1044,7 +1043,7 @@ impl ContractSpend<'_> {
                 .sum::<u64>()
             + script_keys.len() as u64 * (push_opcode_len(public_key) + public_key);
         let item_count = compact_size_len(self.stack.len() as u64 + 2);
-        item_count + stack + item(script) + item(DEPTH_ONE_CONTROL_BLOCK)
+        item_count + stack + item_size(script) + item_size(DEPTH_ONE_CONTROL_BLOCK)
     }
 }
 
@@ -1310,17 +1309,16 @@ fn script_number_len(value: u8) -> u64 {
 /// each item with its compact-size length prefix. The leaf is `<key> OP_CHECKSIG`,
 /// `<key> OP_CHECKSIGADD` for each other key, then `OP_m OP_NUMEQUAL`.
 fn multisig_witness_size(threshold: MultisigThreshold, sizes: SignatureSizes) -> u64 {
-    let item = |len: u64| compact_size_len(len) + len;
     let m = u64::from(threshold.m);
     let n = u64::from(threshold.n);
     let public_key = sizes.public_key;
 
     let item_count = compact_size_len(n + 2);
-    let signatures = m * item(sizes.signature);
-    let empty_items = (n - m) * item(0);
+    let signatures = m * item_size(sizes.signature);
+    let empty_items = (n - m) * item_size(0);
     let leaf =
         n * (push_opcode_len(public_key) + public_key + 1) + script_number_len(threshold.m) + 1;
-    item_count + signatures + empty_items + item(leaf) + item(DEPTH_ONE_CONTROL_BLOCK)
+    item_count + signatures + empty_items + item_size(leaf) + item_size(DEPTH_ONE_CONTROL_BLOCK)
 }
 
 /// Bytes of the opcode that pushes `len` bytes inside a script: a direct push up
@@ -1352,9 +1350,8 @@ const DEPTH_ONE_CONTROL_BLOCK: u64 = 1 + 32;
 /// OP_CHECKSIG, control block]`: the item count plus each item with its
 /// compact-size length prefix. The wallet spends' template and every `table` row.
 pub(crate) fn p2mr_leaf_witness_size(sizes: SignatureSizes) -> u64 {
-    let item = |len: u64| compact_size_len(len) + len;
     let leaf = push_opcode_len(sizes.public_key) + sizes.public_key + 1;
-    1 + item(sizes.signature) + item(leaf) + item(DEPTH_ONE_CONTROL_BLOCK)
+    1 + item_size(sizes.signature) + item_size(leaf) + item_size(DEPTH_ONE_CONTROL_BLOCK)
 }
 
 /// Non-witness bytes of an input given its scriptSig: outpoint 36, length prefix
@@ -1364,12 +1361,15 @@ fn input_stripped_size(script_sig: &[u8]) -> u64 {
     36 + compact_size_len(script_len) + script_len + 4
 }
 
+/// Bytes of a witness item of `len` bytes, with its compact-size length prefix.
+fn item_size(len: u64) -> u64 {
+    compact_size_len(len) + len
+}
+
 /// Serialized bytes of a witness: its item count, then each item with its
 /// length prefix.
 fn witness_size(witness: &[&[u8]]) -> u64 {
-    let items = witness
-        .iter()
-        .map(|item| compact_size_len(item.len() as u64) + item.len() as u64);
+    let items = witness.iter().map(|item| item_size(item.len() as u64));
     compact_size_len(witness.len() as u64) + items.sum::<u64>()
 }
 

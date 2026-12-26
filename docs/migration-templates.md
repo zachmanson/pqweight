@@ -2,7 +2,7 @@
 
 The exact migrated bytes of every **Migration template**: what each input's scriptSig and witness become, and when the transaction gains the segwit marker and flag. These are the stated assumptions of ADR 0002 written out byte by byte.
 
-This doc is the spec both implementations are written from: `crates/pqweight/src/migration.rs` and the **Second calculation** (`scripts/second-calculation.py`, ticket 21). When they disagree, this doc decides which one is wrong. It was written from the tickets (01, 02, 05, 06, 09 and the pq-migration spec), not from the Rust.
+This doc is the spec both implementations are written from: `crates/pqweight/src/migration.rs` and the **Second calculation** (`scripts/second-calculation.py`, ticket 21). When they disagree, this doc decides which one is wrong. It was written from the tickets (01, 02, 05, 06, 09 and the pq-migration spec, then the new-key-types spec for every P2MR leaf below), not from the Rust.
 
 ## Sizes
 
@@ -126,9 +126,9 @@ Both become the same spend, one depth-1 leaf of a P2MR output.
 - Control block: 33 bytes, as for Wallet spends.
 - Witness: `[stack items', script', control block]`. `script'` is the leaf.
 
-The whole script stays one leaf. A wallet would more likely give each branch its own leaf and reveal only the one it spends, but that means redesigning each contract, so this overstates any contract that would be split.
+The whole script stays one leaf. A wallet would more likely give each branch its own leaf and reveal only the one it spends, but that means redesigning each contract, so this usually overstates a contract that would be split. (Not always: each extra tree level adds a 32-byte hash, so splitting off a shorter branch costs more than it saves.)
 
-`OP_CHECKMULTISIG(VERIFY)` and its dummy item are carried like every other byte. Tapscript disables both opcodes, so here they stand in for the `OP_CHECKSIGADD` form, which is 2n − m − 2 WU larger for an m-of-n up to 16 keys (2 WU for a 2-of-3).
+`OP_CHECKMULTISIG(VERIFY)` and its dummy item are carried like every other byte. Tapscript disables both opcodes, so here they stand in for the `OP_CHECKSIGADD` form, which weighs 2n − m − 2 WU more for an m-of-n up to 16 keys (2 more for a 2-of-3, 1 less for a 1-of-1).
 
 **Key-shaped**: 33 bytes starting `02` or `03`, or 65 bytes starting `04`.
 

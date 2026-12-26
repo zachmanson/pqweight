@@ -100,7 +100,7 @@ The kind of spend a real input performs today, such as P2WPKH, P2TR key-path, P2
 _Avoid_: Script type, address type
 
 **Wallet spend**:
-An input whose Baseline spend type is P2WPKH, P2SH-P2WPKH, P2PKH or P2TR key-path: one signature by one key, with no script of its own. The four have identical Migration templates, a depth-one leaf spend of a P2MR output (BIP 360). Multisig and Contract script inputs also migrate to a depth-one P2MR leaf, but with a script of their own, so they are not Wallet spends, and neither are script-path inputs, whoever makes them.
+An input whose Baseline spend type is P2WPKH, P2SH-P2WPKH, P2PKH or P2TR key-path: one signature by one key, with no script of its own. The four have identical Migration templates, a depth-one leaf spend of a P2MR output (BIP 360). P2WSH, P2SH-P2WSH and P2SH multisig inputs and Contract script inputs also migrate to a depth-one P2MR leaf, but with a script of their own, so they are not Wallet spends, and neither are script-path inputs, whoever makes them.
 _Avoid_: Single-sig, key spend
 
 **Single-key leaf**:

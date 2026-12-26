@@ -2139,7 +2139,7 @@ fn p2sh_p2wsh_multisig_requires_the_0020_redeem_script_push() {
 }
 
 #[test]
-fn p2sh_multisig_moves_signatures_and_script_into_the_witness() {
+fn p2sh_multisig_is_migrated_like_its_p2wsh_form_with_an_empty_script_sig() {
     let tx = load_fixture("p2sh-multisig");
 
     let migration = migrate(
@@ -2369,7 +2369,7 @@ fn contract_inputs_state_that_they_stay_one_leaf_and_how_keys_and_signatures_are
                     "BIP 360",
                     "empty scriptSig",
                     "one leaf",
-                    "overstates",
+                    "usually overstates",
                 ]
             ),
             "{fixture}: {assumptions:?}"

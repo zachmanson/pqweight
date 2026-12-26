@@ -240,12 +240,12 @@ def migrate_wallet_spend(sig: bytes, pk: bytes) -> tuple[bytes, list[bytes]]:
     return b"", [sig, leaf, DEPTH_ONE_CONTROL_BLOCK]
 
 
-def migrate_multisig(script: bytes, spend: dict, sig: bytes, pk: bytes) -> tuple[bytes, list[bytes]]:
+def migrate_multisig(script: bytes, threshold: dict, sig: bytes, pk: bytes) -> tuple[bytes, list[bytes]]:
     """Empty scriptSig, witness `[SIG × m, <empty> × (n − m), leaf, control block]`.
 
     `script` is today's `OP_m <keys> OP_n OP_CHECKMULTISIG`; OP_m keeps its original encoding.
     """
-    m, n = spend["threshold"]["m"], spend["threshold"]["n"]
+    m, n = threshold["m"], threshold["n"]
     ops = script_ops(script)
     if len(ops) != n + 3 or ops[-1][0] != OP_CHECKMULTISIG:
         raise ValueError(f"script is not OP_m <{n} keys> OP_n OP_CHECKMULTISIG")
@@ -305,10 +305,14 @@ TEMPLATES = {
     "P2SH-P2WPKH": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
     "P2TR key-path": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
     "P2PKH": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
-    "P2WSH multisig": lambda script_sig, witness, spend, sig, pk: migrate_multisig(witness[-1], spend, sig, pk),
-    "P2SH-P2WSH multisig": lambda script_sig, witness, spend, sig, pk: migrate_multisig(witness[-1], spend, sig, pk),
+    "P2WSH multisig": lambda script_sig, witness, spend, sig, pk: migrate_multisig(
+        witness[-1], spend["threshold"], sig, pk
+    ),
+    "P2SH-P2WSH multisig": lambda script_sig, witness, spend, sig, pk: migrate_multisig(
+        witness[-1], spend["threshold"], sig, pk
+    ),
     "P2SH multisig": lambda script_sig, witness, spend, sig, pk: migrate_multisig(
-        script_sig_pushes(script_sig)[-1], spend, sig, pk
+        script_sig_pushes(script_sig)[-1], spend["threshold"], sig, pk
     ),
     "P2TR script-path single-key": lambda script_sig, witness, spend, sig, pk: (
         script_sig,
