@@ -343,7 +343,7 @@ Input weight at `secp256k1`:
 | Falcon-512 | 107,220,375 | 107,244,881 | 3.91× (144,031,597) | 3.91× (144,056,103) | 15.70% | 15.70% |
 | SLH-DSA-128s | 559,401,804 | 559,426,310 | 16.20× (596,213,026) | 16.20× (596,237,532) | 15.69% | 15.69% |
 
-The share is over 100% at `secp256k1` because the Hashed until spend inputs shrink in total there: P2PKH and P2SH save more scriptSig than the other types gain.
+The share is over 100% at `secp256k1` because the Hashed until spend inputs shrink in total there: P2PKH and P2SH save more scriptSig than the other types gain. Since 2026-12-27 `aggregate` prints `-` for such a table instead of a share; these figures come from the `--json` Added weights.
 
 Pricing regimes at ML-DSA-44, after: (a) 300,345,720, (b) 242,491,618, (c) 126,488,201 WU with the same 173,857,519 pqdata bytes. Blocks needed round to the same 75.1 / 60.6 / 31.6.
 

@@ -1424,10 +1424,7 @@ fn regimes_table(regimes: Option<&[RegimeTotals; 3]>) -> Vec<String> {
 fn breakdown_table(breakdown: &[BreakdownRow]) -> Vec<String> {
     let total_inputs: usize = breakdown.iter().map(|row| row.inputs).sum();
     let total_weight: u64 = breakdown.iter().map(|row| row.baseline_weight).sum();
-    let total_added: i64 = breakdown
-        .iter()
-        .filter_map(BreakdownRow::added_weight)
-        .sum();
+    let total_added = shareable_total(breakdown.iter().filter_map(BreakdownRow::added_weight));
     let sorted = sorted_breakdown(breakdown);
     let is_mapped = |row: &BreakdownRow| matches!(row.kind, BreakdownKind::Mapped(_));
 
@@ -1455,7 +1452,7 @@ fn breakdown_table(breakdown: &[BreakdownRow]) -> Vec<String> {
             row.migrated_weight.map_or_else(dash, grouped),
             row.added_weight().map_or_else(dash, grouped_signed),
             row.added_weight()
-                .map_or_else(dash, |weight| signed_percent(weight, total_added)),
+                .map_or_else(dash, |weight| added_share(weight, total_added)),
         ]);
     }
     let table = aligned(&rows, "  ");
@@ -1482,7 +1479,7 @@ fn breakdown_table(breakdown: &[BreakdownRow]) -> Vec<String> {
 
 /// One row per Key exposure, in the library's fixed order.
 fn exposure_table(exposure: &[ExposureRow]) -> Vec<String> {
-    let total_added: i64 = exposure.iter().map(ExposureRow::added_weight).sum();
+    let total_added = shareable_total(exposure.iter().map(ExposureRow::added_weight));
     let mut rows = vec![cells(&[
         "key exposure",
         "mapped",
@@ -1500,7 +1497,7 @@ fn exposure_table(exposure: &[ExposureRow]) -> Vec<String> {
             grouped(row.baseline_weight),
             grouped(row.migrated_weight),
             grouped_signed(row.added_weight()),
-            signed_percent(row.added_weight(), total_added),
+            added_share(row.added_weight(), total_added),
             grouped(row.unmapped_inputs as u64),
             grouped(row.unmapped_baseline_weight),
         ]);
@@ -1564,16 +1561,23 @@ fn grouped_signed(n: i64) -> String {
     if n < 0 { format!("-{digits}") } else { digits }
 }
 
-/// `part` as a percentage of `whole` to one decimal place, for signed values
-/// such as Added weight.
-fn signed_percent(part: i64, whole: i64) -> String {
-    if whole == 0 {
-        return "-".to_string();
+/// The total a table's Added weights are shares of, or `None` when shares would
+/// mislead: a row that shrinks cancels others out of the total, so the rest
+/// could come out over 100% or with the wrong sign.
+fn shareable_total(added: impl Iterator<Item = i64>) -> Option<u64> {
+    added
+        .map(|weight| u64::try_from(weight).ok())
+        .sum::<Option<u64>>()
+        .filter(|&total| total > 0)
+}
+
+/// `added` as a percentage of its table's [`shareable_total`], or "-" when
+/// there is none.
+fn added_share(added: i64, total: Option<u64>) -> String {
+    match (u64::try_from(added), total) {
+        (Ok(added), Some(total)) => percent(added, total),
+        _ => dash(),
     }
-    // Display only, as in `percent`.
-    #[allow(clippy::cast_precision_loss)]
-    let ratio = part as f64 / whole as f64;
-    format!("{:.1}%", ratio * 100.0)
 }
 
 /// `part` as a percentage of `whole` to one decimal place, such as `64.4%`.
@@ -1956,7 +1960,7 @@ fn migrate_json(
             let migrated_fee = fee(total.vsize, rate);
             format!(
                 r#","fee":{{"baseline":{baseline_fee},"pq":{migrated_fee},"difference":{}}}"#,
-                migrated_fee.abs_diff(baseline_fee)
+                i128::from(migrated_fee) - i128::from(baseline_fee)
             )
         }
         _ => String::new(),

@@ -774,6 +774,34 @@ fn aggregate_command_sorts_mapped_breakdown_rows_by_added_weight() {
 }
 
 #[test]
+fn migrate_json_fee_difference_is_negative_when_the_migrated_transaction_is_cheaper() {
+    let p2pkh = fixture("p2pkh");
+
+    let output = run(
+        &[
+            "migrate",
+            "--scheme",
+            "secp256k1",
+            "--json",
+            "--fee-rate",
+            "10",
+            &p2pkh.hex,
+        ],
+        None,
+    );
+
+    assert!(output.status.success(), "{}", stderr(&output));
+    let json: serde_json::Value = serde_json::from_str(&stdout(&output)).unwrap();
+    // The Oracle's 188 vB today. Migrated: the 588 WU input becomes the P2MR
+    // leaf spend's 299, so 752 - 588 + 299 = 463, + 2 for the segwit marker
+    // and flag = 465 WU = 117 vB. 1,170 - 1,880 = -710.
+    assert_eq!(
+        json["fee"],
+        serde_json::json!({"baseline": 1880, "pq": 1170, "difference": -710})
+    );
+}
+
+#[test]
 fn migrate_command_names_the_key_exposure_of_every_input() {
     // (fixture, text on its human input line, Key exposure). Weights and
     // reasons as in the tests above.
@@ -843,6 +871,81 @@ fn aggregate_command_prints_added_weight_by_key_exposure() {
     assert_eq!(
         row_after(&text, "Undetermined"),
         ["0", "0", "0", "0", "0.0%", "0", "0"]
+    );
+}
+
+/// The human `aggregate --scheme secp256k1` report on these Fixtures. At 64 /
+/// 32 bytes a template can be smaller than today's spend: P2PKH goes from 588
+/// WU to 299 (-289), P2WPKH from 271 to 299 (+28), P2TR key-path from 230 to
+/// 299 (+69).
+fn aggregate_at_secp256k1(fixtures: &[&str]) -> String {
+    let sample: String = fixtures
+        .iter()
+        .map(|name| fixture(name).hex + "\n")
+        .collect();
+    let output = run(&["aggregate", "--scheme", "secp256k1"], Some(&sample));
+    assert!(output.status.success(), "{}", stderr(&output));
+    stdout(&output)
+}
+
+#[test]
+fn aggregate_command_prints_no_added_shares_when_some_rows_shrink() {
+    // Two P2TR key-paths and a P2PKH would share out 138 - 289 = -151; five
+    // and a P2PKH, a positive 345 - 289 = 56 of which P2TR would be 616.1%.
+    for (key_paths, added) in [(2, "138"), (5, "345")] {
+        let mut fixtures = vec!["p2tr-keypath"; key_paths];
+        fixtures.push("p2pkh");
+
+        let text = aggregate_at_secp256k1(&fixtures);
+
+        // Columns end: added WU, % added.
+        assert_eq!(row_after(&text, "P2TR key-path")[5..], [added, "-"]);
+        assert_eq!(row_after(&text, "P2PKH")[5..], ["-289", "-"]);
+        // Columns: mapped, today, migrated, added WU, % added, unmapped (2).
+        assert_eq!(row_after(&text, "Exposed in output")[3..5], [added, "-"]);
+        assert_eq!(row_after(&text, "Hashed until spend")[3..5], ["-289", "-"]);
+        assert_eq!(row_after(&text, "No key")[3..5], ["0", "-"]);
+    }
+}
+
+#[test]
+fn aggregate_command_prints_no_added_shares_when_every_row_shrinks() {
+    let text = aggregate_at_secp256k1(&["p2pkh"]);
+
+    // -289 of -289 is not "100.0%" of any added weight.
+    assert_eq!(row_after(&text, "P2PKH")[5..], ["-289", "-"]);
+    assert_eq!(row_after(&text, "Hashed until spend")[3..5], ["-289", "-"]);
+}
+
+#[test]
+fn aggregate_command_still_prints_added_shares_when_every_row_grows() {
+    let text = aggregate_at_secp256k1(&["p2tr-keypath", "p2wpkh"]);
+
+    // 69 / 97 = 71.1%, 28 / 97 = 28.9%.
+    assert_eq!(row_after(&text, "P2TR key-path")[5..], ["69", "71.1%"]);
+    assert_eq!(row_after(&text, "P2WPKH")[5..], ["28", "28.9%"]);
+    assert_eq!(row_after(&text, "Exposed in output")[3..5], ["69", "71.1%"]);
+    assert_eq!(
+        row_after(&text, "Hashed until spend")[3..5],
+        ["28", "28.9%"]
+    );
+    assert_eq!(row_after(&text, "No key")[3..5], ["0", "0.0%"]);
+}
+
+#[test]
+fn aggregate_command_judges_each_table_by_its_own_rows() {
+    // P2PKH and P2WPKH are both Hashed until spend: 11 x 28 - 289 = 19 net. The
+    // breakdown has a shrinking row, the key exposure table doesn't.
+    let mut fixtures = vec!["p2wpkh"; 11];
+    fixtures.push("p2pkh");
+
+    let text = aggregate_at_secp256k1(&fixtures);
+
+    assert_eq!(row_after(&text, "P2WPKH")[5..], ["308", "-"]);
+    assert_eq!(row_after(&text, "P2PKH")[5..], ["-289", "-"]);
+    assert_eq!(
+        row_after(&text, "Hashed until spend")[3..5],
+        ["19", "100.0%"]
     );
 }
 
