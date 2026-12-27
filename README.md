@@ -254,7 +254,7 @@ How to read it:
 pqweight aggregate --scheme ml-dsa-44 --json sample.txt | jq '.breakdown[] | select(.status == "mapped") | [.spend_type, .added_weight]'
 ```
 
-[docs/coverage/2026-09-sample.md](docs/coverage/2026-09-sample.md) is a worked example over three mainnet blocks, with the block hashes to reproduce it.
+[docs/coverage/2026-09-sample.md](docs/coverage/2026-09-sample.md) is a worked example over three mainnet blocks, with the block hashes to reproduce it. [docs/coverage/2026-12-key-types.md](docs/coverage/2026-12-key-types.md) runs it and a ten-block sample under each key type of the current proposals.
 
 ### Move cost of Exposed coins (a UTXO snapshot)
 
