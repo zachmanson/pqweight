@@ -132,6 +132,7 @@ fits the 400,000 WU relay limit: yes
 assumptions
   - the 520-byte stack element limit (witness items and pushes inside a script) and sigop accounting are changed by a soft fork
   - outputs are unchanged by migration
+  - ML-DSA sizes are from FIPS 204 Table 2
   - P2WPKH, P2SH-P2WPKH, P2PKH and P2TR key-path spends migrate to a P2MR leaf spend (BIP 360): empty scriptSig, witness of the signature, a leaf that pushes the key before OP_CHECKSIG, and a 33-byte control block; the leaf is at depth one because a realistic output has a second, fallback leaf
 ```
 
@@ -239,6 +240,9 @@ by key exposure (mapped = inputs with a template; WU columns before "unmapped" a
   Hashed until spend       2       687       12,940    12,253    62.6%         0            0
   No key                   0         0            0         0     0.0%         0            0
   Undetermined             0         0            0         0     0.0%         0            0
+assumptions
+  - ML-DSA sizes are from FIPS 204 Table 2
+  - how each spend type migrates is assumed too, such as pricing a contract as one leaf, which usually overstates one whose branches would be split into separate leaves: `pqweight migrate` states those assumptions for a transaction, and docs/migration-templates.md has every layout
 ```
 
 How to read it:
@@ -248,7 +252,7 @@ How to read it:
 - **Breakdown** splits inputs by spend type (and by Unmapped reason), so you can see which spend types drive the growth. WU columns are Input weight. Mapped rows are sorted by `added WU`, the block space migrating that spend type would add; `% added` is its share of the total Added weight, the same total as the key exposure table's. It is `-` for a whole table when any of its rows has negative Added weight (small keys such as `secp256k1` can make a spend type smaller than today) or none adds any, since shares of a net total mean nothing. Unmapped rows have no Added weight and are sorted by baseline Input weight.
 - **Key exposure** splits the same inputs by where their public key sat before the spend. `Exposed in output` (P2TR, P2PK) is open to a long-exposure quantum attack; `Hashed until spend` (P2WPKH, P2PKH, ...) only once the key is revealed. `added WU` is the block space migrating just that group would add. `% added` follows the same `-` rule, judged on this table's own rows.
 
-`--json` prints the same report as one object (`scheme`, `post_quantum`, `signature_sizes`, `fee_rate`, `counts`, `baseline`, `migrated`, `partially_mapped`, `fee`, `regimes`, `breakdown`, `key_exposure`, `assumptions`, `errors`), where `assumptions` says where the sizes come from, using `migrate --json`'s names for spend types, thresholds and Unmapped reasons. `migrated` and `regimes` are `null` when no transaction is fully mapped, `fee` is left out without `--fee-rate`, and each regime's `fee` is `null` without it (and always under (c)). `blocks_needed` is exact, not rounded. `migrate --json` gives the same per-transaction `regimes` (weight, vsize, pqdata bytes):
+`--json` prints the same report as one object (`scheme`, `post_quantum`, `signature_sizes`, `fee_rate`, `counts`, `baseline`, `migrated`, `partially_mapped`, `fee`, `regimes`, `breakdown`, `key_exposure`, `assumptions`, `errors`), where `assumptions` says where the sizes come from and where the template assumptions are, using `migrate --json`'s names for spend types, thresholds and Unmapped reasons. `migrated` and `regimes` are `null` when no transaction is fully mapped, `fee` is left out without `--fee-rate`, and each regime's `fee` is `null` without it (and always under (c)). `blocks_needed` is exact, not rounded. `migrate --json` gives the same per-transaction `regimes` (weight, vsize, pqdata bytes):
 
 ```sh
 pqweight aggregate --scheme ml-dsa-44 --json sample.txt | jq '.breakdown[] | select(.status == "mapped") | [.spend_type, .added_weight]'

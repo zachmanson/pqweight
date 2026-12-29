@@ -665,7 +665,7 @@ fn compare_human(
 
 /// The Assumptions section under the comparison if `migrations` has
 /// user-supplied sizes, else nothing. The named schemes' own lines (their
-/// sources, Falcon-512's padding) are `migrate`'s to state.
+/// sources, Falcon-512's padding) are for `migrate` and `aggregate` to state.
 fn user_supplied_assumptions(migrations: &[(Sizes, Migration)]) -> Vec<String> {
     let Some(sizes) = migrations
         .iter()
@@ -925,7 +925,7 @@ fn table_aligned(rows: &[TableRow]) -> String {
 
 const TABLE_NOTES: &str = "1. Every input spends a depth-1 P2MR leaf: witness `[sig, <push key> OP_CHECKSIG, control block]`, control block 33 bytes (control byte plus one 32-byte sibling). Depth 1 because a realistic output has a second, fallback leaf. A single-leaf output is valid too (BIP 360 0.13.0) and spends 32 WU cheaper per input. Every output is a 34-byte scriptPubKey. The P2TR key-path baseline spends a 64-byte Schnorr signature: 444 WU at 1-in/1-out.
 2. Every signature here except secp256k1's and P-521's, and the ML-DSA and Falcon public keys (897 to 2,592 bytes), exceed tapscript's 520-byte stack element limit; the other keys do not. Those rows assume a leaf version whose limits admit their sizes. Both SLH-DSA signatures (7,856 and 17,088 bytes) also exceed the 6,000-byte limit of the Hashstone draft's leaf version 0xc2 (footnote 3), so neither fits that leaf.
-3. Sizes, signature / key as pushed. secp256k1 (64 / 32) and P-521 (132 / 66) from the Hashstone draft, `bitcoin-hashstone/bips` PR 4 at commit 621d3bb (2026-12-22); Waystone's own P-521 key is 131 / 67, the same weight here. SHRINCS from draft BIP 363, `bitcoin/bips` PR 2407 at commit 19e3902 (2026-12-18): 548 at k=1, 612 at k=5 and 5,777 stateless, with a 48-byte key pushed plain, as in the Hashstone draft. P-521 + SHRINCS (131 + 548 or 131 + 5,777 / 1 + 66 + 48) from Waystone's proposal text (2026-12-17) only: no BIP draft of it was found. No signature carries a `hash_type` byte, which both proposals make optional. The k rows are the k-th signature of an unbalanced tree (UXMSS), where the k-th signature sits at depth k, except a key's last one, which sits at depth k − 1. A balanced tree (BXMSS) signs at a fixed depth instead: 693 bytes at depth 10 (1,024 signatures). The other signers are in neither proposal: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2, Falcon-512 at its padded 666-byte signature.
+3. Sizes, signature / key as pushed. secp256k1 (64 / 32) and P-521 (132 / 66) from the Hashstone draft, `bitcoin-hashstone/bips` PR 4 at commit 621d3bb (2026-12-22); Waystone's own P-521 key is 131 / 67, the same weight here. SHRINCS from draft BIP 363, `bitcoin/bips` PR 2407 at commit 19e3902 (2026-12-18): 548 at k=1, 612 at k=5 and 5,777 stateless, with a 48-byte key pushed plain, as in the Hashstone draft. P-521 + SHRINCS (131 + 548 or 131 + 5,777 / 1 + 66 + 48) from Waystone's proposal text (2026-12-17) only: no BIP draft of it was found. No signature carries a `hash_type` byte, which both proposals make optional. The k rows are the k-th signature of an unbalanced tree (UXMSS), where the k-th signature sits at depth k, except a key's last one, which sits at depth k − 1. A balanced tree (BXMSS) signs at a fixed depth instead: 693 bytes at depth 10 (1,024 signatures). The other signers are in neither proposal: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2, Falcon-512 at its padded 666-byte signature from the Falcon round-3 spec, Table 3.3.
 4. (b) is ajtowns' hypothetical 1:6 example, not a proposal. It and (c) price post-quantum signatures only: secp256k1 and P-521 signatures stay at full weight in the witness, and a P-521 + SHRINCS signature is one item, priced whole. Signature bytes weigh 4/6 WU, their length prefixes and the keys 1 WU, rounded up once per transaction. The 32 WU per-input witness-style commitment of that example is left out, per sipa's -8 vB offset.
 5. (c) moves each post-quantum signature, with its length prefix, out of the witness into the pqdata area, which counts both; keys stay in the witness. As in (b), the 32 WU per-input commitment is left out. The 10,000,000-byte pqdata area per block is ajtowns' sizing, not a proposal. Max txs per block = min(4,000,000 / weight, 10,000,000 / pqdata bytes). The fee is not defined: no proposal prices pqdata. ajtowns also suggests a 100 kB per-transaction pqdata cap; every row here is under it.
 6. Max txs per block is rounded down and assumes a block of nothing but that row's transaction.
@@ -1128,7 +1128,10 @@ fn aggregate_json(
             )
         })
         .collect();
-    let assumptions: Vec<String> = sizes.assumptions().iter().map(|a| json_string(a)).collect();
+    let assumptions: Vec<String> = aggregate_assumptions(sizes)
+        .iter()
+        .map(|a| json_string(a))
+        .collect();
     let blocks_field = if blocks {
         let rows: Vec<String> = result.blocks.iter().map(block_row_json).collect();
         format!(r#","blocks":[{}]"#, rows.join(","))
@@ -1367,17 +1370,23 @@ fn aggregate_human(result: &AggregateResult, sizes: Sizes, blocks: bool) -> Stri
             lines.push(format!("- line {}: {}", error.line, error.message));
         }
     }
-    // Only the lines about the sizes: the templates' own are `migrate`'s to
-    // state, since they depend on each transaction's inputs.
-    let assumptions = sizes.assumptions();
-    if !assumptions.is_empty() {
-        lines.push("assumptions".to_string());
-        for assumption in assumptions {
-            lines.push(format!("  - {assumption}"));
-        }
+    lines.push("assumptions".to_string());
+    for assumption in aggregate_assumptions(sizes) {
+        lines.push(format!("  - {assumption}"));
     }
     lines.join("\n")
 }
+
+/// What `aggregate` states: the lines about the sizes, then where to find the
+/// templates' own. Those are `migrate`'s to state, since they depend on each
+/// transaction's inputs.
+fn aggregate_assumptions(sizes: Sizes) -> Vec<String> {
+    let mut assumptions = sizes.assumptions();
+    assumptions.push(TEMPLATE_POINTER.to_string());
+    assumptions
+}
+
+const TEMPLATE_POINTER: &str = "how each spend type migrates is assumed too, such as pricing a contract as one leaf, which usually overstates one whose branches would be split into separate leaves: `pqweight migrate` states those assumptions for a transaction, and docs/migration-templates.md has every layout";
 
 /// The fully mapped transactions under each Pricing regime, with what (b)
 /// and (c) are and how blocks are counted.

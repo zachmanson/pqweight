@@ -1062,6 +1062,12 @@ fn migrate_json_lines_with_a_path_and_a_hex_argument_is_a_usage_error() {
     assert!(stderr(&output).contains("usage"), "{}", stderr(&output));
 }
 
+/// The source line `migrate` and `aggregate` state for every ML-DSA Parameter set.
+const ML_DSA_SOURCE: &str = "ML-DSA sizes are from FIPS 204 Table 2";
+
+/// `aggregate`'s last assumption, whatever the scheme.
+const TEMPLATE_POINTER: &str = "how each spend type migrates is assumed too, such as pricing a contract as one leaf, which usually overstates one whose branches would be split into separate leaves: `pqweight migrate` states those assumptions for a transaction, and docs/migration-templates.md has every layout";
+
 fn aggregate_json(args: &[&str], lines: &str) -> serde_json::Value {
     let mut all = vec!["aggregate", "--scheme", "ml-dsa-44", "--json"];
     all.extend_from_slice(args);
@@ -1105,7 +1111,7 @@ fn aggregate_command_json_reports_totals_breakdown_key_exposure_and_errors() {
         serde_json::json!({
             "scheme": "ml-dsa-44",
             "post_quantum": true,
-            "assumptions": [],
+            "assumptions": [ML_DSA_SOURCE, TEMPLATE_POINTER],
             "signature_sizes": {"signature": 2420, "public_key": 1312},
             "fee_rate": 1.5,
             "counts": {"parsed": 3, "fully_mapped": 2, "partially_mapped": 1,
@@ -2122,11 +2128,11 @@ fn migrate_with_ml_dsa_44_sizes_given_by_hand_matches_migrate_with_ml_dsa_44() {
         );
         let assumption = format!("  - {CUSTOM_ML_DSA_44_ASSUMPTION}\n");
         assert!(custom.contains(&assumption), "{name}: {custom}");
-        // Only the label and the Assumptions line differ.
+        // Only the label and the line about where the sizes come from differ.
         assert_eq!(
             custom
                 .replacen(CUSTOM_ML_DSA_44_LABEL, "ml-dsa-44", 1)
-                .replacen(&assumption, "", 1),
+                .replacen(CUSTOM_ML_DSA_44_ASSUMPTION, ML_DSA_SOURCE, 1),
             stdout(&builtin),
             "{name}"
         );
@@ -2156,18 +2162,24 @@ fn migrate_json_with_ml_dsa_44_sizes_given_by_hand_differs_only_in_scheme_and_as
 
     assert!(custom.status.success(), "{}", stderr(&custom));
     let mut custom: serde_json::Value = serde_json::from_str(&stdout(&custom)).unwrap();
-    let builtin: serde_json::Value = serde_json::from_str(&stdout(&builtin)).unwrap();
+    let mut builtin: serde_json::Value = serde_json::from_str(&stdout(&builtin)).unwrap();
     assert_eq!(custom["scheme"], "custom");
     assert_eq!(builtin["scheme"], "ml-dsa-44");
     let sizes = serde_json::json!({"signature": 2420, "public_key": 1312});
     assert_eq!(custom["signature_sizes"], sizes);
     assert_eq!(builtin["signature_sizes"], sizes);
-    let assumptions = custom["assumptions"].as_array_mut().unwrap();
-    let position = assumptions
-        .iter()
-        .position(|a| a == CUSTOM_ML_DSA_44_ASSUMPTION)
-        .expect("the user-supplied line");
-    assumptions.remove(position);
+    // Each states where its sizes come from, in the same place.
+    for (json, source) in [
+        (&mut custom, CUSTOM_ML_DSA_44_ASSUMPTION),
+        (&mut builtin, ML_DSA_SOURCE),
+    ] {
+        let assumptions = json["assumptions"].as_array_mut().unwrap();
+        let position = assumptions
+            .iter()
+            .position(|a| a == source)
+            .expect("the line about the sizes");
+        assumptions[position] = "sizes".into();
+    }
     custom["scheme"] = builtin["scheme"].clone();
     assert_eq!(custom["post_quantum"], serde_json::Value::Null);
     custom["post_quantum"] = builtin["post_quantum"].clone();
@@ -2248,7 +2260,7 @@ zz
         Some(&lines),
     );
 
-    // Human: the built-in output with its own name, then the user-supplied line.
+    // Human: the built-in output with its own name and the user-supplied line.
     assert!(custom.status.success(), "{}", stderr(&custom));
     let custom = stdout(&custom);
     let builtin = stdout(&builtin);
@@ -2258,13 +2270,7 @@ zz
     assert_eq!(builtin_name, "scheme: ml-dsa-44");
     assert_eq!(
         custom_rest,
-        format!(
-            "{}
-assumptions
-  - {CUSTOM_ML_DSA_44_ASSUMPTION}
-",
-            builtin_rest.trim_end()
-        )
+        builtin_rest.replace(ML_DSA_SOURCE, CUSTOM_ML_DSA_44_ASSUMPTION)
     );
     // JSON: only the scheme, whether it is post-quantum and the assumptions differ.
     assert!(custom_json.status.success(), "{}", stderr(&custom_json));
@@ -2276,9 +2282,9 @@ assumptions
     custom_json["post_quantum"] = true.into();
     assert_eq!(
         custom_json["assumptions"],
-        serde_json::json!([CUSTOM_ML_DSA_44_ASSUMPTION])
+        serde_json::json!([CUSTOM_ML_DSA_44_ASSUMPTION, TEMPLATE_POINTER])
     );
-    custom_json["assumptions"] = serde_json::json!([]);
+    custom_json["assumptions"] = serde_json::json!([ML_DSA_SOURCE, TEMPLATE_POINTER]);
     assert_eq!(custom_json, builtin_json);
 }
 
@@ -2715,7 +2721,7 @@ fn aggregate_names_its_scheme_and_marks_it_when_it_is_not_post_quantum() {
 }
 
 #[test]
-fn aggregate_states_where_a_schemes_sizes_come_from() {
+fn aggregate_states_where_a_schemes_sizes_come_from_and_where_the_template_assumptions_are() {
     let stdin = format!("{}\n", p2wpkh_fixture().hex);
 
     for (scheme, source) in [
@@ -2726,6 +2732,9 @@ fn aggregate_states_where_a_schemes_sizes_come_from() {
             "from Waystone's proposal text (2026-12-17) only",
         ),
         ("falcon-512", "Falcon-512 signatures are padded"),
+        ("falcon-512", "from the Falcon round-3 spec, Table 3.3"),
+        ("ml-dsa-87", ML_DSA_SOURCE),
+        ("slh-dsa-128s", "SLH-DSA sizes are from FIPS 205 Table 2"),
     ] {
         let text = stdout(&run(&["aggregate", "--scheme", scheme], Some(&stdin)));
         let json = run(&["aggregate", "--scheme", scheme, "--json"], Some(&stdin));
@@ -2734,6 +2743,11 @@ fn aggregate_states_where_a_schemes_sizes_come_from() {
         assert_eq!(text.matches(source).count(), 1, "{scheme}: {text}");
         let listed = json["assumptions"].to_string();
         assert_eq!(listed.matches(source).count(), 1, "{scheme}: {listed}");
+
+        let last = text.lines().last().unwrap();
+        assert_eq!(last, format!("  - {TEMPLATE_POINTER}"), "{scheme}");
+        let last = json["assumptions"].as_array().unwrap().last().unwrap();
+        assert_eq!(last, TEMPLATE_POINTER, "{scheme}");
     }
 }
 

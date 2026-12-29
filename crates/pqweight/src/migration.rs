@@ -71,20 +71,22 @@ impl ParameterSet {
     }
 
     /// The stated assumptions that come with this Parameter set's sizes, to
-    /// pass to [`migrate`] alongside [`ParameterSet::sizes`]. Only Falcon-512
-    /// has one: its padded signature size (ADR-0002).
+    /// pass to [`migrate`] alongside [`ParameterSet::sizes`]: their source and,
+    /// for Falcon-512, its padded signature size (ADR-0002).
     #[must_use]
     pub fn assumptions(self) -> Vec<String> {
         match self {
+            Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87 => {
+                vec!["ML-DSA sizes are from FIPS 204 Table 2".to_string()]
+            }
             Self::Falcon512 => vec![
+                "Falcon-512 sizes are from the Falcon round-3 spec, Table 3.3".to_string(),
                 "Falcon-512 signatures are padded to a fixed 666 bytes; real signatures are variable-length"
                     .to_string(),
             ],
-            Self::MlDsa44
-            | Self::MlDsa65
-            | Self::MlDsa87
-            | Self::SlhDsa128s
-            | Self::SlhDsa128f => Vec::new(),
+            Self::SlhDsa128s | Self::SlhDsa128f => {
+                vec!["SLH-DSA sizes are from FIPS 205 Table 2".to_string()]
+            }
         }
     }
 }

@@ -14,7 +14,7 @@ How much block space would real blocks take if every input that signs used one o
 
 - **Moving to P2MR costs little by itself.** With today's secp256k1 keys, the blocks grow by 0.5% and 2.9%. P2WPKH and P2TR key-path spends get heavier, but P2PKH, P2SH multisig and P2SH-wrapped spends get lighter, because P2MR has no scriptSig and scriptSig bytes cost 4 WU each. April to June grows less mainly because it has more P2PKH.
 - **The cheapest post-quantum run doubles the blocks.** That is SHRINCS with every key making its first signature. Adding P-521 to the same key takes it to about 2.4×.
-- **Stateless SHRINCS is 12 to 13×**, more than ML-DSA-44's 8×. The stateful and stateless runs are a factor of 6 apart, so how often wallets could sign statefully matters more than whether P-521 is added.
+- **Stateless SHRINCS is 12 to 13×**, more than ML-DSA-44's 8×. The stateless run is 6.1 times the first-signature one for SHRINCS alone and 5.3 times with P-521 added, so how often wallets could sign statefully matters more than whether P-521 is added.
 
 ## What each run stands for
 
@@ -113,7 +113,7 @@ By spend type, in WU, with the multiple of today in brackets:
 - **Real use would be a mix, and no mix is modelled.** Any split between key types would be a number we made up.
 - **A contract is priced as one leaf.** That usually overstates a contract whose branches would be split into separate leaves.
 - **Spends with no script tree today are priced at depth one**, with one 32-byte sibling hash for a fallback leaf. A larger tree would cost more. P2TR script-path spends keep the depth they have.
-- **The encodings are Hashstone's, except for P-521 + SHRINCS.** Waystone puts a type byte before each key, so its SHRINCS costs 1 WU more per key. Its P-521 signature is 1 byte shorter, so P-521 weighs the same in a single-key spend and 1 WU more for each key that doesn't sign.
+- **The encodings are Hashstone's, except for P-521 + SHRINCS.** Waystone puts a type byte before each key, so its SHRINCS costs 1 WU more per key. Its P-521 signature is 1 byte shorter, so P-521 weighs the same in a Wallet spend and 1 WU more for each key that doesn't sign.
 - **Thirteen blocks are a small sample**, and today's spends say nothing about how people would behave if spending cost more.
 - **Both proposals are drafts and may change.** Waystone has no BIP draft that we found, so its sizes come from its proposal text (2026-12-17).
 

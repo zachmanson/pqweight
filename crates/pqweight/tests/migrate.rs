@@ -2671,6 +2671,29 @@ fn falcon_512_assumptions_include_the_fixed_padded_signature_size() {
 }
 
 #[test]
+fn every_parameter_set_states_the_source_of_its_sizes() {
+    let tx = load_fixture("p2wpkh");
+
+    for (parameter_set, source) in [
+        (ParameterSet::MlDsa44, "FIPS 204 Table 2"),
+        (ParameterSet::MlDsa65, "FIPS 204 Table 2"),
+        (ParameterSet::MlDsa87, "FIPS 204 Table 2"),
+        (ParameterSet::Falcon512, "Falcon round-3 spec, Table 3.3"),
+        (ParameterSet::SlhDsa128s, "FIPS 205 Table 2"),
+        (ParameterSet::SlhDsa128f, "FIPS 205 Table 2"),
+    ] {
+        let migration = migrate(&tx, parameter_set.sizes(), &parameter_set.assumptions())
+            .expect("valid transaction");
+
+        assert!(
+            mentions(&migration.assumptions, &[source]),
+            "{parameter_set:?}: {:?}",
+            migration.assumptions
+        );
+    }
+}
+
+#[test]
 fn non_falcon_parameter_sets_do_not_mention_falcon_padding() {
     let tx = load_fixture("p2wpkh");
 

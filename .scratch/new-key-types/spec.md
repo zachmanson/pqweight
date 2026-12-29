@@ -24,7 +24,7 @@ Three modelling choices also no longer hold:
 2. As the same reader, I want the six Parameter sets still listed, marked as in no current proposal, so that I can compare with ML-DSA, Falcon and SLH-DSA.
 3. As a user, I want `--scheme p521`, `p521-shrincs-k1`, `p521-shrincs-stateless` and `secp256k1`, so that I can price one key type.
 4. As a user, I want P-521 and secp256k1 marked "not post-quantum", so that I don't take the cheapest row for a quantum-safe one.
-5. As a user, I want each row's assumptions to name its source and commit, or say it comes from proposal text only, so that I know how firm the number is.
+5. As a user, I want `migrate` and `aggregate` to name the source of a scheme's sizes in their assumptions, with the commit for a draft, or say it comes from proposal text only, so that I know how firm the number is. The default comparison stays short and names none; `table` names them in its notes. (Reworded 2026-12-29, ticket 06.)
 6. As a wallet developer, I want P2WPKH, P2SH-P2WPKH, P2PKH and P2TR key-path spends migrated to a real P2MR spend, so that small-key results aren't cheaper than any spend that could exist.
 7. As a user, I want every signer to use the same template, so that rows are comparable.
 8. As a user, I want single-leaf script-path spends to stay at depth zero, so that they aren't charged for a sibling hash BIP 360 doesn't require.
@@ -78,6 +78,7 @@ This was the spec's open question. Multisig and P2WSH contract templates kept th
 13. **A contract stays one script in one leaf.** Splitting its branches into leaves would mean redesigning each contract. The assumption line says this overstates contracts that would be split.
 14. **`OP_CHECKMULTISIG` inside a contract is carried as it is**, stated as standing in for the `OP_CHECKSIGADD` form, since tapscript disables it. 9 of 562 contract inputs in the two samples use it: 6 ordinary m-of-n, 3 Lightning HTLCs. The two forms differ by 2 WU for a 2-of-3; the largest error in the samples is 19 WU, on one input.
 15. **The report** (ticket 04) gives each sample separately, over Fully mapped transactions only, with the excluded share stated, and today's rules only. The hypothetical Pricing regimes get one line pointing to `aggregate`.
+16. **`aggregate` points to the template assumptions** instead of repeating them (decided 2026-12-29, ticket 06). It drops each transaction's assumptions, and contracts are a small part of both samples, so one fixed line names the one-leaf overstatement and sends the reader to `migrate` and the templates document.
 
 P-521 multisig needs no padding for the draft's sigops budget: its charge (201) equals the witness bytes each distinct key and signature adds.
 
