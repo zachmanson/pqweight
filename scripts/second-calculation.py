@@ -9,7 +9,8 @@ and measures it. It compares:
 - for fully mapped transactions, `migrated.weight`, `vsize`, `stripped_size` and
   `total_size`, and the weight, vsize and pqdata bytes under each Pricing regime
   ("Pricing regimes on migrated transactions"): it finds the PQ signature items in the
-  witness it built, takes them out for (c), and prices (b) from their bytes.
+  witness it built, takes them out for (c), and prices (b) from their bytes. A Signer that
+  is not post-quantum has none, so every regime gives the migrated weight.
 
 Then it sums its own per-transaction regime numbers and compares them with
 `pqweight aggregate --json --fee-rate 10` on the same lines: weight, vsize, pqdata
@@ -55,23 +56,32 @@ import subprocess
 import sys
 from pathlib import Path
 
-# `--scheme` -> (PQ signature bytes, PQ public key bytes as pushed). docs/migration-templates.md,
-# "Sizes": the six Parameter sets, then the SHRINCS signers (signature || hash_type, key pushed
-# as flag || pk).
+# `--scheme` -> (signature bytes, public key bytes as pushed). docs/migration-templates.md,
+# "Sizes": the Signers of the two current proposals, then the six Parameter sets.
 SIGNER_SIZES = {
+    "secp256k1": (64, 32),
+    "p521": (132, 66),
+    "shrincs-k1": (532 + 16 * 1, 48),
+    "shrincs-k5": (532 + 16 * 5, 48),
+    "shrincs-stateless": (5777, 48),
+    "p521-shrincs-k1": (131 + 548, 1 + 66 + 48),
+    "p521-shrincs-stateless": (131 + 5777, 1 + 66 + 48),
     "ml-dsa-44": (2420, 1312),
     "ml-dsa-65": (3309, 1952),
     "ml-dsa-87": (4627, 2592),
     "falcon-512": (666, 897),
     "slh-dsa-128s": (7856, 32),
     "slh-dsa-128f": (17088, 32),
-    "shrincs-k1": (548 + 1, 49),
-    "shrincs-k5": (612 + 1, 49),
-    "shrincs-stateless": (5777 + 1, 49),
 }
+# Shor's algorithm breaks these, so Pricing regimes (b) and (c) leave their signatures in the
+# witness at full weight ("Which signatures").
+NOT_POST_QUANTUM = {"secp256k1", "p521"}
 
 OP_0, OP_PUSHDATA1, OP_PUSHDATA2, OP_PUSHDATA4 = 0x00, 0x4C, 0x4D, 0x4E
 OP_CHECKSIG, OP_CHECKSIGVERIFY, OP_CHECKMULTISIG, OP_CHECKSIGADD = 0xAC, 0xAD, 0xAE, 0xBA
+OP_NUMEQUAL = 0x9C
+# A depth-1 P2MR leaf's control block: control byte, then one sibling hash.
+DEPTH_ONE_CONTROL_BLOCK = b"\xc0" + bytes(32)
 
 # No-op template with no arithmetic to catch; no Fixture records one (ticket 21, decision 9).
 ALLOWED_UNCOMPARED = {"pay-to-anchor"}
@@ -224,22 +234,35 @@ def is_strict_der(item: bytes) -> bool:
     return s_len >= 1 and item[1] == r_len + s_len + 4
 
 
-def migrate_multisig(script: bytes, m: int, n: int, sig: bytes, pk: bytes) -> list[bytes]:
-    """Witness `[<empty>, SIG × m, script']`; OP_m and OP_n keep their original encoding."""
+def migrate_wallet_spend(sig: bytes, pk: bytes) -> tuple[bytes, list[bytes]]:
+    """A depth-1 P2MR leaf spend: empty scriptSig, witness `[SIG, leaf, control block]`."""
+    leaf = push(pk) + bytes([OP_CHECKSIG])
+    return b"", [sig, leaf, DEPTH_ONE_CONTROL_BLOCK]
+
+
+def migrate_multisig(script: bytes, threshold: dict, sig: bytes, pk: bytes) -> tuple[bytes, list[bytes]]:
+    """Empty scriptSig, witness `[SIG × m, <empty> × (n − m), leaf, control block]`.
+
+    `script` is today's `OP_m <keys> OP_n OP_CHECKMULTISIG`; OP_m keeps its original encoding.
+    """
+    m, n = threshold["m"], threshold["n"]
     ops = script_ops(script)
     if len(ops) != n + 3 or ops[-1][0] != OP_CHECKMULTISIG:
         raise ValueError(f"script is not OP_m <{n} keys> OP_n OP_CHECKMULTISIG")
-    new_script = ops[0][1] + push(pk) * n + ops[-2][1] + bytes([OP_CHECKMULTISIG])
-    return [b""] + [sig] * m + [new_script]
+    first_key = push(pk) + bytes([OP_CHECKSIG])
+    other_key = push(pk) + bytes([OP_CHECKSIGADD])
+    leaf = first_key + other_key * (n - 1) + ops[0][1] + bytes([OP_NUMEQUAL])
+    return b"", [sig] * m + [b""] * (n - m) + [leaf, DEPTH_ONE_CONTROL_BLOCK]
 
 
-def migrate_contract(witness: list[bytes], sig: bytes, pk: bytes) -> list[bytes]:
+def migrate_contract(witness: list[bytes], sig: bytes, pk: bytes) -> tuple[bytes, list[bytes]]:
+    """Empty scriptSig, witness `[stack items', script', control block]`: the script is the leaf."""
     *stack, script = witness
     new_script = b"".join(
         push(pk) if 0x01 <= op <= 0x4B and is_key_shaped(data) else raw for op, raw, data in script_ops(script)
     )
     new_stack = [pk if is_key_shaped(item) else sig if is_strict_der(item) else item for item in stack]
-    return new_stack + [new_script]
+    return b"", new_stack + [new_script, DEPTH_ONE_CONTROL_BLOCK]
 
 
 def migrate_leaf(witness: list[bytes], sig: bytes, pk: bytes, multi_key: bool) -> list[bytes]:
@@ -262,12 +285,9 @@ def migrate_leaf(witness: list[bytes], sig: bytes, pk: bytes, multi_key: bool) -
 
     if (len(control_block) - 33) % 32 != 0:
         raise ValueError(f"control block of {len(control_block)} bytes")
-    # The internal key is dropped. BIP 360 0.12.0 makes a depth-zero P2MR tree
-    # anyone-can-spend, so a depth-zero leaf gains one 32-byte sibling hash.
-    merkle_path = control_block[33:]
-    if len(merkle_path) == 0:
-        merkle_path = bytes(32)
-    new_control_block = control_block[:1] + merkle_path
+    # The internal key is dropped; the Merkle path stays, empty for a single-leaf tree
+    # (BIP 360 0.13.0 executes a depth-zero leaf like any other).
+    new_control_block = control_block[:1] + control_block[33:]
     return new_stack + [new_leaf, new_control_block]
 
 
@@ -275,31 +295,24 @@ def script_sig_pushes(script_sig: bytes) -> list[bytes]:
     return [data if data is not None else b"" for _, _, data in script_ops(script_sig)]
 
 
-def multisig_threshold(spend: dict) -> tuple[int, int]:
-    return spend["threshold"]["m"], spend["threshold"]["n"]
-
-
 # Baseline spend type label (as pqweight prints it) -> builder taking the input's
-# (scriptSig, witness), its pqweight result and the PQ signature and key, and returning
+# (scriptSig, witness), its pqweight result and the new signature and key, and returning
 # the migrated (scriptSig, witness).
 TEMPLATES = {
     "coinbase": lambda script_sig, witness, spend, sig, pk: (script_sig, witness),
     "pay-to-anchor": lambda script_sig, witness, spend, sig, pk: (script_sig, witness),
-    "P2WPKH": lambda script_sig, witness, spend, sig, pk: (script_sig, [sig, pk]),
-    "P2SH-P2WPKH": lambda script_sig, witness, spend, sig, pk: (script_sig, [sig, pk]),
-    "P2TR key-path": lambda script_sig, witness, spend, sig, pk: (script_sig, [sig, pk]),
-    "P2PKH": lambda script_sig, witness, spend, sig, pk: (b"", [sig, pk]),
-    "P2WSH multisig": lambda script_sig, witness, spend, sig, pk: (
-        script_sig,
-        migrate_multisig(witness[-1], *multisig_threshold(spend), sig, pk),
+    "P2WPKH": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
+    "P2SH-P2WPKH": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
+    "P2TR key-path": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
+    "P2PKH": lambda script_sig, witness, spend, sig, pk: migrate_wallet_spend(sig, pk),
+    "P2WSH multisig": lambda script_sig, witness, spend, sig, pk: migrate_multisig(
+        witness[-1], spend["threshold"], sig, pk
     ),
-    "P2SH-P2WSH multisig": lambda script_sig, witness, spend, sig, pk: (
-        script_sig,
-        migrate_multisig(witness[-1], *multisig_threshold(spend), sig, pk),
+    "P2SH-P2WSH multisig": lambda script_sig, witness, spend, sig, pk: migrate_multisig(
+        witness[-1], spend["threshold"], sig, pk
     ),
-    "P2SH multisig": lambda script_sig, witness, spend, sig, pk: (
-        b"",
-        migrate_multisig(script_sig_pushes(script_sig)[-1], *multisig_threshold(spend), sig, pk),
+    "P2SH multisig": lambda script_sig, witness, spend, sig, pk: migrate_multisig(
+        script_sig_pushes(script_sig)[-1], spend["threshold"], sig, pk
     ),
     "P2TR script-path single-key": lambda script_sig, witness, spend, sig, pk: (
         script_sig,
@@ -309,11 +322,8 @@ TEMPLATES = {
         script_sig,
         migrate_leaf(witness, sig, pk, multi_key=True),
     ),
-    "P2WSH contract": lambda script_sig, witness, spend, sig, pk: (script_sig, migrate_contract(witness, sig, pk)),
-    "P2SH-P2WSH contract": lambda script_sig, witness, spend, sig, pk: (
-        script_sig,
-        migrate_contract(witness, sig, pk),
-    ),
+    "P2WSH contract": lambda script_sig, witness, spend, sig, pk: migrate_contract(witness, sig, pk),
+    "P2SH-P2WSH contract": lambda script_sig, witness, spend, sig, pk: migrate_contract(witness, sig, pk),
 }
 
 
@@ -341,9 +351,12 @@ def txid(raw_tx: dict) -> str:
     return hashlib.sha256(hashlib.sha256(serialize(raw_tx, with_witness=False)).digest()).digest()[::-1].hex()
 
 
-def regime_weights(migrated: dict, sig: bytes) -> dict:
+def regime_weights(migrated: dict, sig: bytes, post_quantum: bool) -> dict:
     """A fully mapped migrated transaction priced under each Pricing regime."""
     today = measure(migrated)["weight"]
+    if not post_quantum:
+        same = {"weight": today, "vsize": ceil_div(today, 4), "pqdata_bytes": 0}
+        return {regime: same for regime in ("today", "one_to_six", "pqdata_area")}
     signature_count = sum(item == sig for tx_input in migrated["inputs"] for item in tx_input["witness"])
     signature_bytes = signature_count * len(sig)
     # (c)'s pqdata area holds each signature item as it left the witness, length prefix included.
@@ -377,6 +390,8 @@ def check_transaction(label: str, raw: bytes, result: dict, scheme: str, counts:
     sig, pk = b"\xa5" * sig_size, bytes(pk_size)
     tx = parse_transaction(raw)
     name = f"{label} ({txid(tx)})"
+    if result["post_quantum"] != (scheme not in NOT_POST_QUANTUM):
+        mismatches.append(f"{name} {scheme}: pqweight reports post_quantum {result['post_quantum']}")
     if len(result["inputs"]) != len(tx["inputs"]):
         mismatches.append(f"{name} {scheme}: pqweight reports {len(result['inputs'])} inputs, the transaction has {len(tx['inputs'])}")
         return None
@@ -413,7 +428,7 @@ def check_transaction(label: str, raw: bytes, result: dict, scheme: str, counts:
     for field, value in ours.items():
         if theirs.get(field) != value:
             mismatches.append(f"{name} {scheme}: migrated.{field} pqweight {theirs.get(field)}, second calculation {value}")
-    regimes = regime_weights(migrated, sig)
+    regimes = regime_weights(migrated, sig, scheme not in NOT_POST_QUANTUM)
     if result.get("regimes") != regimes:
         mismatches.append(f"{name} {scheme}: regimes pqweight {result.get('regimes')}, second calculation {regimes}")
     return regimes
@@ -557,20 +572,25 @@ def check_move_cost(binary: str, snapshot: Path, oracle_path: Path, kinds_seen: 
 
 SHAPES = [(1, 1), (1, 2), (2, 2)]
 SCHEME_NAMES = {
+    "secp256k1": "secp256k1",
+    "p521": "P-521",
+    "shrincs-k1": "SHRINCS stateful k=1",
+    "shrincs-k5": "SHRINCS stateful k=5",
+    "shrincs-stateless": "SHRINCS stateless",
+    "p521-shrincs-k1": "P-521 + SHRINCS stateful k=1",
+    "p521-shrincs-stateless": "P-521 + SHRINCS stateless",
     "ml-dsa-44": "ML-DSA-44",
     "ml-dsa-65": "ML-DSA-65",
     "ml-dsa-87": "ML-DSA-87",
     "falcon-512": "Falcon-512",
     "slh-dsa-128s": "SLH-DSA-128s",
     "slh-dsa-128f": "SLH-DSA-128f",
-    "shrincs-k1": "SHRINCS stateful k=1",
-    "shrincs-k5": "SHRINCS stateful k=5",
-    "shrincs-stateless": "SHRINCS stateless",
 }
-# Signer -> (SIG, KEY). The six parameter sets push their plain key; SHRINCS pushes
-# `flag || pk`, 1 + 48, and its SIG ends in a hash_type byte (sizes from shrincs-bip at
-# aba7b30, the flag and hash_type bytes from CHECKSIGMUX at ae38afd).
-SIGNERS = {SCHEME_NAMES[scheme]: sizes for scheme, sizes in SIGNER_SIZES.items()}
+# Signer -> (SIG, KEY, post-quantum).
+SIGNERS = {
+    SCHEME_NAMES[scheme]: (sig, key, scheme not in NOT_POST_QUANTUM)
+    for scheme, (sig, key) in SIGNER_SIZES.items()
+}
 BLOCK_WEIGHT = 4_000_000
 PQDATA_AREA = 10_000_000
 FEE_RATE = 10
@@ -612,7 +632,7 @@ def table_rows() -> dict:
                 "max_txs_per_block": max_txs,
             }
 
-        for signer, (sig_size, key_size) in SIGNERS.items():
+        for signer, (sig_size, key_size, post_quantum) in SIGNERS.items():
             sig = b"\x77" * sig_size
             leaf = push(b"\x88" * key_size) + bytes([OP_CHECKSIG])
             control_block = b"\xc0" + b"\x99" * 32
@@ -623,7 +643,10 @@ def table_rows() -> dict:
             # length prefix included.
             pqdata_weight = measure(shape_transaction(inputs, outputs, [leaf, control_block]))["weight"]
             pqdata_bytes = inputs * (len(compact_size(sig_size)) + sig_size)
+            if not post_quantum:
+                one_to_six, pqdata_weight, pqdata_bytes = today, today, 0
             rows[(inputs, outputs, signer)] = {
+                "post_quantum": post_quantum,
                 "signature_size": sig_size,
                 "key_push_size": key_size,
                 "baseline_weight": baseline,
@@ -708,9 +731,9 @@ def main(argv: list[str]) -> int:
     width = max(len(s) for s in spend_types)
     print(f"transactions: {len(entries)}")
     print(f"inputs compared (unmapped inputs are skipped):")
-    print(f"  {'':<{width}}  " + "  ".join(f"{s:>12}" for s in SIGNER_SIZES))
+    print(f"  {'':<{width}}  " + "  ".join(f"{s:>22}" for s in SIGNER_SIZES))
     for spend_type in spend_types:
-        row = "  ".join(f"{counts.get((spend_type, s), 0):>12}" for s in SIGNER_SIZES)
+        row = "  ".join(f"{counts.get((spend_type, s), 0):>22}" for s in SIGNER_SIZES)
         print(f"  {spend_type:<{width}}  {row}")
 
     if fixtures:

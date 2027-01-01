@@ -286,6 +286,69 @@ cargo run --release --example prevout-check -- blocks.txt prevouts.jsonl
 
 The 10 coinbase inputs spend no output and were skipped. **0 mismatches**, so nothing was fixed or allow-listed. All 19 Unmapped inputs spend P2TR outputs, and each one's leaf and control block parse and commit to the output key, so they really are script-path spends that no template maps. Only P2TR key-path spends are type only: they reveal a signature and nothing the output commits to. This sample has no pay-to-anchor spends. Like the Second calculation, this is never an Oracle.
 
+## BIP 360 0.13.0: depth-zero leaves stay at depth zero (2026-12-25)
+
+New-key-types ticket 01 (`.scratch/new-key-types/issues/01-depth-zero-leaves.md`). BIP 360 0.13.0 (2026-12-04) executes a depth-zero leaf like any other, so a single-leaf spend now migrates to a 1-byte control block instead of 33, 32 WU less per such input. See `2026-09-sample.md` and ADR 0002 for the rule. The sections above are from before this change and stay as they were.
+
+Same ten blocks, refetched by the hashes above, `pqweight aggregate --json --blocks` at `c489d75` (before) and with the change (after). **4,374 of the 4,405** P2TR script-path single-key inputs and **5 of the 115** multi-key ones are depth zero, all in fully mapped transactions, so Added weight and fully mapped migrated weight both fall by exactly 4,379 × 32 = 140,128 WU, at all six parameter sets and, for migrated weight, under every Pricing regime. No input changed Baseline spend type or Unmapped reason.
+
+| Parameter set | Added weight before | Added weight after | Fully mapped ratio before | Fully mapped ratio after | Exposed in output share before | Exposed in output share after |
+|---|---|---|---|---|---|---|
+| ML-DSA-44 | 261,484,342 | 261,344,214 | 8.10× (298,295,564 / 36,808,946) | 8.10× (298,155,436 / 36,808,946) | 15.70% | 15.66% |
+| Falcon-512 | 105,194,725 | 105,054,597 | 3.86× (142,005,947) | 3.85× (141,865,819) | 15.90% | 15.79% |
+| SLH-DSA-128s | 557,502,848 | 557,362,720 | 16.15× (594,314,070) | 16.14× (594,173,942) | 15.72% | 15.70% |
+
+The P2TR script-path single-key inputs grow 5.21× at ML-DSA-44 (3,777,859 to 19,679,822 WU) instead of 5.25×. Pricing regimes at ML-DSA-44, after: (a) 298,155,436, (b) 240,301,334, (c) 124,297,917 WU with 173,857,519 pqdata bytes; blocks needed 74.5 / 60.1 / 31.1, against 74.6 / 60.1 / 31.1 before.
+
+**No conclusion in this report changes.** The headline ratio moves by less than 0.1%. The Second calculation, with the same rule, finds 0 mismatches on this sample and the Fixtures for all nine signers.
+
+## Wallet spends migrate to a P2MR leaf spend (2026-12-25)
+
+New-key-types ticket 02 (`.scratch/new-key-types/issues/02-wallet-spends-as-p2mr.md`). P2WPKH, P2SH-P2WPKH, P2PKH and P2TR key-path inputs now migrate to a depth-one P2MR leaf spend instead of the `[signature, key]` lower bound. See `2026-09-sample.md` and ADR 0002 for the rule. The sections above are from before this change and stay as they were.
+
+Same ten blocks, `pqweight aggregate --json --blocks` at `d4a6965` (before) and with the change (after). **63,347 inputs** change: 50,217 P2WPKH, 6,581 P2TR key-path, 3,925 P2PKH and 2,624 P2SH-P2WPKH, all in fully mapped transactions. Added weight and fully mapped migrated weight both rise by 63,347 × 38 − 2,624 × 92 = 2,165,778 WU at ML-DSA and Falcon-512, or 63,347 × 36 − 2,624 × 92 = 2,039,084 at SLH-DSA, and migrated weight rises by the same under every Pricing regime. No input changed Baseline spend type, Unmapped reason or Key exposure.
+
+| Parameter set | Added weight before | Added weight after | Fully mapped ratio before | Fully mapped ratio after | Exposed in output share before | Exposed in output share after |
+|---|---|---|---|---|---|---|
+| ML-DSA-44 | 261,344,214 | 263,509,992 | 8.10× (298,155,436 / 36,808,946) | 8.16× (300,321,214 / 36,808,946) | 15.66% | 15.62% |
+| Falcon-512 | 105,054,597 | 107,220,375 | 3.85× (141,865,819) | 3.91× (144,031,597) | 15.79% | 15.70% |
+| SLH-DSA-128s | 557,362,720 | 559,401,804 | 16.14× (594,173,942) | 16.20× (596,213,026) | 15.70% | 15.69% |
+
+Growth per spend type at ML-DSA-44, before and after: P2WPKH 14.38× and 14.52×, P2TR key-path 16.96× and 17.13×, P2PKH 6.61× and 6.67×, P2SH-P2WPKH 10.99× and 10.84×. Pricing regimes at ML-DSA-44, after: (a) 300,321,214, (b) 242,467,112, (c) 126,463,695 WU with the same 173,857,519 pqdata bytes. Blocks needed 75.1 / 60.6 / 31.6, against 74.5 / 60.1 / 31.1 before.
+
+**No conclusion in this report changes**: the ratios rise by about 0.06, as in September. At a 64-byte signature and a 32-byte key the old template put this sample at 0.95× today's weight; it is now 1.00×.
+
+The Second calculation, with the same rule, finds 0 mismatches on this sample and the Fixtures for all nine signers.
+
+## Multisig and contracts migrate to a P2MR leaf (2026-12-26)
+
+New-key-types ticket 05 (`.scratch/new-key-types/issues/05-multisig-and-contracts-as-p2mr.md`). Multisig and contract inputs now migrate to a depth-one P2MR leaf with an empty scriptSig, instead of today's P2WSH layout with keys and signatures swapped in. See `2026-09-sample.md` and ADR 0002 for the rule. The sections above are from before this change and stay as they were.
+
+Same ten blocks, `pqweight aggregate --json` at `8cf8b1f` (before) and with the change (after). **1,914 inputs** change: 1,130 P2WSH, 290 P2SH-P2WSH and 241 P2SH multisig, 231 P2WSH and 22 P2SH-P2WSH contracts, all in fully mapped transactions. Added weight and fully mapped migrated weight both rise by exactly 24,506 WU for all 13 signers and under every Pricing regime. No input changed Baseline spend type, Multisig threshold, Unmapped reason or Key exposure.
+
+Input weight at `secp256k1`:
+
+| Spend type | Inputs | Today | Migrated before | Migrated after | × today before | × today after |
+|---|---|---|---|---|---|---|
+| P2WSH multisig | 1,130 | 470,724 | 450,236 | 490,680 | 0.96× | 1.04× |
+| P2SH-P2WSH multisig | 290 | 159,423 | 154,384 | 124,211 | 0.97× | 0.78× |
+| P2SH multisig | 241 | 292,982 | 97,992 | 106,705 | 0.33× | 0.36× |
+| P2WSH contract | 231 | 96,755 | 93,449 | 101,303 | 0.97× | 1.05× |
+| P2SH-P2WSH contract | 22 | 12,932 | 12,702 | 10,370 | 0.98× | 0.80× |
+
+| Signer | Added weight before | Added weight after | Fully mapped ratio before | Fully mapped ratio after | Exposed in output share before | Exposed in output share after |
+|---|---|---|---|---|---|---|
+| secp256k1 | 158,922 | 183,428 | 1.00× (36,970,144 / 36,808,946) | 1.01× (36,994,650 / 36,808,946) | 194.24% | 168.29% |
+| ML-DSA-44 | 263,509,992 | 263,534,498 | 8.16× (300,321,214) | 8.16× (300,345,720) | 15.62% | 15.62% |
+| Falcon-512 | 107,220,375 | 107,244,881 | 3.91× (144,031,597) | 3.91× (144,056,103) | 15.70% | 15.70% |
+| SLH-DSA-128s | 559,401,804 | 559,426,310 | 16.20× (596,213,026) | 16.20× (596,237,532) | 15.69% | 15.69% |
+
+The share is over 100% at `secp256k1` because the Hashed until spend inputs shrink in total there: P2PKH and P2SH save more scriptSig than the other types gain. Since 2026-12-27 `aggregate` prints `-` for such a table instead of a share; these figures come from the `--json` Added weights.
+
+Pricing regimes at ML-DSA-44, after: (a) 300,345,720, (b) 242,491,618, (c) 126,488,201 WU with the same 173,857,519 pqdata bytes. Blocks needed round to the same 75.1 / 60.6 / 31.6.
+
+**No conclusion in this report changes.** The Second calculation, with the same rule, finds 0 mismatches on this sample and the Fixtures for all 13 signers.
+
 ## Assumptions
 
 Same as the September report's Assumptions section, including the P2TR leaf recognition rule added there by ticket 09 (in a P2TR script-path leaf, every 32-byte push directly before `CHECKSIG`, `CHECKSIGVERIFY` or `CHECKSIGADD` is a public key and every 64 or 65-byte stack item is a signature; all other bytes are carried unchanged), plus the census script's own heuristics:

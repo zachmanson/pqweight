@@ -200,9 +200,9 @@ fn bare_txid_prices_every_parameter_set_at_the_paid_fee_rate() {
     );
     // Today's fee is exactly what was paid, not 110 x 9.09 = 999.9 rounded.
     assert_eq!(row(&text, "today").last(), Some(&"1,000"));
-    // 1,000 x 1,018 / 110 = 9,254.5 and 1,000 x 475 / 110 = 4,318.2, rounded up.
-    assert_eq!(row(&text, "ml-dsa-44").last(), Some(&"9,255"));
-    assert_eq!(row(&text, "falcon-512").last(), Some(&"4,319"));
+    // 1,000 x 1,027 / 110 = 9,336.4 and 1,000 x 485 / 110 = 4,409.1, rounded up.
+    assert_eq!(row(&text, "ml-dsa-44").last(), Some(&"9,337"));
+    assert_eq!(row(&text, "falcon-512").last(), Some(&"4,410"));
     assert!(
         text.trim_end().ends_with(&format!(
             "fetched from {}; txid checked, witness and fee not verified",
@@ -236,9 +236,10 @@ fn bare_txid_with_custom_sizes_prices_the_custom_row_at_the_paid_fee_rate() {
         .lines()
         .find(|line| line.starts_with("custom (548 B sig, 49 B pk)"))
         .unwrap_or_else(|| panic!("no custom row in:\n{text}"));
-    // The custom template weighs 932 WU, 233 vB: 1,000 x 233 / 110 = 2,118.2,
-    // rounded up.
-    assert_eq!(custom.split_whitespace().last(), Some("2,119"), "{text}");
+    // The custom witness is 1 + (3 + 548) + (1 + 51) + (1 + 33) = 638, so the
+    // transaction weighs 166 + 164 + 638 = 968 WU, 242 vB: 1,000 x 242 / 110 =
+    // 2,200 exactly.
+    assert_eq!(custom.split_whitespace().last(), Some("2,200"), "{text}");
     assert!(
         text.trim_end().ends_with(&format!(
             "fetched from {}; txid checked, witness and fee not verified",

@@ -8,9 +8,9 @@ use pqweight::{
     AggregateResult, BaselineSpendType, BlockRow, BreakdownKind, BreakdownRow, ExposedType,
     ExposureRow, FeeRate, Hash256, InputResult, KeyExposure, MAX_BLOCK_WEIGHT,
     MOVE_COST_ASSUMPTIONS, Migration, MoveCost, MoveCostRow, MoveCostTotals, MultisigThreshold,
-    PQDATA_AREA_BYTES, ParameterSet, PricingRegime, RELAY_WEIGHT_LIMIT, RegimeTotals, Shrincs,
-    SignatureSizes, SnapshotHeader, TABLE_FEE_RATE, TableRow, TransactionWeight, UnmappedReason,
-    aggregate, aggregate_blocks, fee, read_snapshot, table,
+    PQDATA_AREA_BYTES, ParameterSet, PricingRegime, ProposalSigner, RELAY_WEIGHT_LIMIT,
+    RegimeTotals, SignatureSizes, SnapshotHeader, TABLE_FEE_RATE, TableRow, TransactionWeight,
+    UnmappedReason, aggregate, aggregate_blocks, fee, read_snapshot, table,
 };
 
 fn main() -> ExitCode {
@@ -66,20 +66,27 @@ fn run(args: &[String]) -> Result<String, String> {
 /// the front door first, every command, and what fetching reveals.
 fn help() -> String {
     format!(
-        "pqweight shows how much heavier and pricier a Bitcoin transaction would be with post-quantum signatures.
+        "pqweight shows how much heavier and pricier a Bitcoin transaction would be with new signature types: the ones current proposals would add, and other post-quantum ones.
 
-  pqweight <txid>        fetch a transaction and compare every parameter set
+  pqweight <txid>        fetch a transaction and compare the signature types
   pqweight <hex>         the same for a raw transaction in hex
   pqweight - < tx.hex    the same, reading the hex from stdin
                          (PowerShell: Get-Content tx.hex | pqweight -)
 
 {USAGE}
 
+<scheme> is one of:
+{}
+
 --sig-bytes <N> --pk-bytes <M> stand in for --scheme: your own signature bytes
 and public key bytes as pushed on-chain, stated as user-supplied in the output.
 On pqweight <txid-or-hex> the pair adds a row to the comparison.
 
 Fetching by txid reveals the txid to the API server ({}). Use --api <url> or PQWEIGHT_API to use your own.",
+        schemes()
+            .map(|sizes| format!("  {}", sizes.label()))
+            .collect::<Vec<_>>()
+            .join("\n"),
         fetch::DEFAULT_API
     )
 }
@@ -182,13 +189,13 @@ fn take_api_arg(args: &[String]) -> Result<(Option<String>, Vec<String>), String
     Ok((api, rest))
 }
 
-/// Where a run's Signature sizes come from: a Parameter set's or a SHRINCS
+/// Where a run's Signature sizes come from: a Parameter set's or a proposal
 /// signer's cited ones (`--scheme`), or the user's (`--sig-bytes` and
 /// `--pk-bytes`).
 #[derive(Debug, Clone, Copy)]
 enum Sizes {
     ParameterSet(ParameterSet),
-    Shrincs(Shrincs),
+    Proposal(ProposalSigner),
     UserSupplied(SignatureSizes),
 }
 
@@ -197,17 +204,17 @@ impl Sizes {
     fn signature_sizes(self) -> SignatureSizes {
         match self {
             Self::ParameterSet(parameter_set) => parameter_set.sizes(),
-            Self::Shrincs(shrincs) => shrincs.sizes(),
+            Self::Proposal(signer) => signer.sizes(),
             Self::UserSupplied(sizes) => sizes,
         }
     }
 
     /// The Assumptions lines that come with these sizes: the Parameter set's
-    /// or SHRINCS signer's own, or that the user supplied them.
+    /// or proposal signer's own, or that the user supplied them.
     fn assumptions(self) -> Vec<String> {
         match self {
             Self::ParameterSet(parameter_set) => parameter_set.assumptions(),
-            Self::Shrincs(shrincs) => shrincs.assumptions(),
+            Self::Proposal(signer) => signer.assumptions(),
             Self::UserSupplied(sizes) => vec![format!(
                 "signature size {} bytes and public key size {} bytes are user-supplied, not taken from any spec",
                 sizes.signature, sizes.public_key
@@ -217,10 +224,13 @@ impl Sizes {
 
     /// The name human output gives these sizes, such as `ml-dsa-44` or
     /// `custom (2420 B sig, 1312 B pk)`. A named scheme is labelled with its
-    /// `--scheme` value, the same as its JSON name.
+    /// `--scheme` value, the same as its JSON name, and marked if it is not
+    /// post-quantum.
     fn label(self) -> String {
         match self {
-            Self::ParameterSet(_) | Self::Shrincs(_) => self.json_name().to_string(),
+            Self::ParameterSet(_) | Self::Proposal(_) => {
+                marked(self.json_name(), self.signature_sizes())
+            }
             Self::UserSupplied(sizes) => {
                 format!(
                     "custom ({} B sig, {} B pk)",
@@ -235,9 +245,29 @@ impl Sizes {
     fn json_name(self) -> &'static str {
         match self {
             Self::ParameterSet(parameter_set) => scheme_name(parameter_set),
-            Self::Shrincs(shrincs) => shrincs_name(shrincs),
+            Self::Proposal(signer) => proposal_signer_name(signer),
             Self::UserSupplied(_) => "custom",
         }
+    }
+
+    /// The comparison's heading above these sizes' rows, for the ones no
+    /// current proposal has.
+    fn comparison_heading(self) -> Option<&'static str> {
+        match self {
+            Self::Proposal(_) => None,
+            Self::ParameterSet(_) => Some("not in a current proposal"),
+            Self::UserSupplied(_) => Some("user-supplied"),
+        }
+    }
+}
+
+/// `name`, saying so if signatures of these `sizes` are not post-quantum, so
+/// the cheapest row is never taken for a quantum-safe one.
+fn marked(name: &str, sizes: SignatureSizes) -> String {
+    if sizes.post_quantum == Some(false) {
+        format!("{name} (not post-quantum)")
+    } else {
+        name.to_string()
     }
 }
 
@@ -289,6 +319,7 @@ fn parse_optional_sizes_and_fee_rate_args(
         (None, Some(signature), Some(public_key)) => Some(Sizes::UserSupplied(SignatureSizes {
             signature: parse_size("--sig-bytes", signature)?,
             public_key: parse_size("--pk-bytes", public_key)?,
+            post_quantum: None,
         })),
         (None, None, None) => None,
         (Some(_), _, _) => {
@@ -380,8 +411,8 @@ fn migrate_json_lines(text: &str, sizes: Sizes, fee_rate: Option<FeeRate>) -> St
         .join("\n")
 }
 
-/// `pqweight <txid-or-hex>`: the transaction under every Parameter set,
-/// today's rules only. The fee column uses `--fee-rate`, else a Fetched
+/// `pqweight <txid-or-hex>`: the transaction under each proposed key type and
+/// then every Parameter set, today's rules only. The fee column uses `--fee-rate`, else a Fetched
 /// transaction's Paid fee rate, else is left out. `--sig-bytes` and
 /// `--pk-bytes` add a last row for those sizes. With `--scheme` it is exactly
 /// `migrate` with the same flags (so no Paid fee rate default). `--json` is
@@ -405,16 +436,16 @@ fn run_compare(args: &[String]) -> Result<String, String> {
         );
     }
     let user_supplied = match sizes {
-        Some(Sizes::ParameterSet(_) | Sizes::Shrincs(_)) => return run_migrate(args),
+        Some(Sizes::ParameterSet(_) | Sizes::Proposal(_)) => return run_migrate(args),
         Some(Sizes::UserSupplied(_)) => sizes,
         None => None,
     };
     let input = read_transaction(&positional, api.as_deref())?;
     let bytes = &input.bytes;
     let baseline = pqweight::transaction_weight(bytes).map_err(|err| err.to_string())?;
-    let migrations = PARAMETER_SETS
-        .into_iter()
-        .map(Sizes::ParameterSet)
+    // A key's fifth signature stays out: k = 1 already stands for stateful.
+    let migrations = schemes()
+        .filter(|sizes| !matches!(sizes, Sizes::Proposal(ProposalSigner::ShrincsK5)))
         .chain(user_supplied)
         .map(|sizes| {
             pqweight::migrate(bytes, sizes.signature_sizes(), &sizes.assumptions())
@@ -422,7 +453,7 @@ fn run_compare(args: &[String]) -> Result<String, String> {
                 .map_err(|err| err.to_string())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    // Which inputs are mapped doesn't depend on the Parameter set.
+    // Which inputs are mapped doesn't depend on the sizes.
     if migrations
         .iter()
         .all(|(_, migration)| migration.migrated.is_some())
@@ -501,8 +532,8 @@ impl FeeColumn {
 }
 
 /// A Partially mapped transaction: which inputs are unmapped and why, then the
-/// Added weight of the mapped inputs for each entry of `migrations` (every
-/// Parameter set, then any user-supplied sizes). No fee: a fee for part of a
+/// Added weight of the mapped inputs for each entry of `migrations`, as in
+/// [`compare_human`]. No fee: a fee for part of a
 /// transaction means nothing.
 fn compare_partial_human(migrations: &[(Sizes, Migration)]) -> String {
     let inputs = &migrations[0].1.inputs;
@@ -512,7 +543,7 @@ fn compare_partial_human(migrations: &[(Sizes, Migration)]) -> String {
         .map(unmapped_reason_name)
         .collect();
     let mut lines = vec![format!(
-        "no post-quantum total: {} of {} inputs unmapped ({})",
+        "no migrated total: {} of {} inputs unmapped ({})",
         unmapped.len(),
         inputs.len(),
         reasons.join(", ")
@@ -530,15 +561,34 @@ fn compare_partial_human(migrations: &[(Sizes, Migration)]) -> String {
         if mapped == 1 { "" } else { "s" }
     ));
     let mut rows = vec![cells(&["", "added weight (WU)"])];
-    for (sizes, migration) in migrations {
-        rows.push(vec![
+    rows.extend(grouped_rows(migrations, |sizes, migration| {
+        Some(vec![
             sizes.label(),
             grouped_signed(mapped_added_weight(migration)),
-        ]);
-    }
+        ])
+    }));
     lines.extend(aligned(&rows, ""));
     lines.extend(user_supplied_assumptions(migrations));
     lines.join("\n")
+}
+
+/// `row` for each entry of `migrations` that has one, with each group's
+/// [`Sizes::comparison_heading`] on a line of its own above its first row.
+fn grouped_rows(
+    migrations: &[(Sizes, Migration)],
+    row: impl Fn(Sizes, &Migration) -> Option<Vec<String>>,
+) -> Vec<Vec<String>> {
+    let mut rows = Vec::new();
+    let mut current = None;
+    for (sizes, migration) in migrations {
+        let heading = sizes.comparison_heading();
+        if heading != current {
+            current = heading;
+            rows.extend(heading.map(|heading| cells(&[heading])));
+        }
+        rows.extend(row(*sizes, migration));
+    }
+    rows
 }
 
 /// The Added weight summed over a migration's Mapped inputs.
@@ -574,7 +624,8 @@ fn distinct<T: Copy + PartialEq>(items: &[T]) -> Vec<T> {
 }
 
 /// The comparison table: a today row, then one row per entry of `migrations`
-/// (every Parameter set, then any user-supplied sizes).
+/// (the proposals' key types, the Parameter sets, then any user-supplied
+/// sizes).
 fn compare_human(
     baseline: &TransactionWeight,
     migrations: &[(Sizes, Migration)],
@@ -597,13 +648,12 @@ fn compare_human(
         row
     };
     let mut rows = vec![header, row("today", baseline)];
-    for (sizes, migration) in migrations {
-        if let Some(total) = &migration.migrated {
-            rows.push(row(&sizes.label(), total));
-        }
-    }
+    rows.extend(grouped_rows(migrations, |sizes, migration| {
+        let total = migration.migrated.as_ref()?;
+        Some(row(&sizes.label(), total))
+    }));
     let mut lines = vec![
-        "post-quantum weight by parameter set, under today's rules".to_string(),
+        "weight by new signature type, under today's rules".to_string(),
         String::new(),
     ];
     lines.extend(aligned(&rows, ""));
@@ -614,8 +664,8 @@ fn compare_human(
 }
 
 /// The Assumptions section under the comparison if `migrations` has
-/// user-supplied sizes, else nothing. The Parameter sets' own lines
-/// (Falcon-512's padding) are `migrate`'s to state.
+/// user-supplied sizes, else nothing. The named schemes' own lines (their
+/// sources, Falcon-512's padding) are for `migrate` and `aggregate` to state.
 fn user_supplied_assumptions(migrations: &[(Sizes, Migration)]) -> Vec<String> {
     let Some(sizes) = migrations
         .iter()
@@ -785,12 +835,13 @@ fn table_json(rows: &[TableRow]) -> String {
                 })
                 .collect();
             format!(
-                r#"{{"shape":{{"inputs":{},"outputs":{}}},"signer":"{}","signature_size":{},"key_push_size":{},"baseline_weight":{},{}}}"#,
+                r#"{{"shape":{{"inputs":{},"outputs":{}}},"signer":"{}","post_quantum":{},"signature_size":{},"key_push_size":{},"baseline_weight":{},{}}}"#,
                 row.shape.inputs,
                 row.shape.outputs,
                 row.signer.name,
-                row.signer.signature_size,
-                row.signer.key_push_size,
+                post_quantum_json(row.signer.sizes),
+                row.signer.sizes.signature,
+                row.signer.sizes.public_key,
                 row.baseline_weight,
                 regimes.join(","),
             )
@@ -802,9 +853,9 @@ fn table_json(rows: &[TableRow]) -> String {
     )
 }
 
-const TABLE_TITLE: &str = "PQ weight and fee per transaction";
+const TABLE_TITLE: &str = "Weight and fee per transaction by new signature type";
 
-const TABLE_INTRO: &str = "One typical payment per transaction shape, every input spent with one PQ signer [1][2][3]. Ratio is weight over the same shape spent by P2TR key-path today. Fee at 10 sat/vB. Max txs per block counts blocks of nothing but that transaction [6].";
+const TABLE_INTRO: &str = "One typical payment per transaction shape, every input spent with one signer [1][2][3]. secp256k1 and P-521 are not post-quantum; every other signer is. Ratio is weight over the same shape spent by P2TR key-path today. Fee at 10 sat/vB. Max txs per block counts blocks of nothing but that transaction [6].";
 
 /// The column headings of a Pricing regime's table.
 fn table_header(regime: PricingRegime) -> Vec<String> {
@@ -824,7 +875,7 @@ fn table_cells(row: &TableRow, regime: PricingRegime) -> Vec<String> {
     let cost = row.cost(regime);
     let mut cells = vec![
         shape_label(row),
-        row.signer.name.to_string(),
+        marked(row.signer.name, row.signer.sizes),
         grouped(cost.weight),
         grouped(cost.vsize),
     ];
@@ -872,11 +923,11 @@ fn table_aligned(rows: &[TableRow]) -> String {
     out
 }
 
-const TABLE_NOTES: &str = "1. Every input spends a depth-1 P2MR leaf: witness `[sig, <push key> OP_CHECKSIG, control block]`, control block 33 bytes (control byte plus one 32-byte sibling). BIP 360 0.12.0 made depth-zero script trees anyone-can-spend, so depth 1 is the cheapest valid spend. Every output is a 34-byte scriptPubKey. The P2TR key-path baseline spends a 64-byte Schnorr signature: 444 WU at 1-in/1-out.
-2. Every PQ signature here, and the ML-DSA and Falcon public keys (897 to 2,592 bytes), exceed tapscript's 520-byte stack element limit; the SLH-DSA and SHRINCS keys do not. Every row assumes a leaf version whose limits admit its sizes. Both SLH-DSA signatures (7,856 and 17,088 bytes) also exceed the 6,000-byte limit of the leaf version 0xC2 draft (footnote 3), so neither fits that leaf.
-3. Sizes: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2, Falcon-512 at its padded 666-byte signature. SHRINCS from the draft BIP `SHRINCS/shrincs-bip` at commit aba7b30 (2026-12-13): public key 48 bytes, stateful signature 548 at k=1 and 612 at k=5, stateless 5,777. SHRINCS rows follow the generic leaf version 0xC2 draft, `pqc-workgroup/CHECKSIGMUX` at commit ae38afd (2026-12-14): the key is pushed as `flag || pk` (49) and the signature ends in a `hash_type` byte (549, 613 and 5,778). Those 2 bytes come from the leaf format, not from SHRINCS, and the other rows don't carry them; no document assigns SHRINCS a flag value yet. The k rows are the k-th signature of an unbalanced tree (UXMSS), where the k-th signature sits at depth k. A balanced tree (BXMSS) signs at a fixed depth instead: 693 bytes at depth 10 (1,024 signatures), 694 with `hash_type`. The other signers push the plain key: no BIP defines a flag byte for them.
-4. (b) is ajtowns' hypothetical 1:6 example, not a proposal. Signature bytes weigh 4/6 WU, their length prefixes and the keys 1 WU, rounded up once per transaction. The 32 WU per-input witness-style commitment of that example is left out, per sipa's -8 vB offset.
-5. (c) moves each signature, with its length prefix, out of the witness into the pqdata area, which counts both; keys stay in the witness. As in (b), the 32 WU per-input commitment is left out. The 10,000,000-byte pqdata area per block is ajtowns' sizing, not a proposal. Max txs per block = min(4,000,000 / weight, 10,000,000 / pqdata bytes). The fee is not defined: no proposal prices pqdata. ajtowns also suggests a 100 kB per-transaction pqdata cap; every row here is under it.
+const TABLE_NOTES: &str = "1. Every input spends a depth-1 P2MR leaf: witness `[sig, <push key> OP_CHECKSIG, control block]`, control block 33 bytes (control byte plus one 32-byte sibling). Depth 1 because a realistic output has a second, fallback leaf. A single-leaf output is valid too (BIP 360 0.13.0) and spends 32 WU cheaper per input. Every output is a 34-byte scriptPubKey. The P2TR key-path baseline spends a 64-byte Schnorr signature: 444 WU at 1-in/1-out.
+2. Every signature here except secp256k1's and P-521's, and the ML-DSA and Falcon public keys (897 to 2,592 bytes), exceed tapscript's 520-byte stack element limit; the other keys do not. Those rows assume a leaf version whose limits admit their sizes. Both SLH-DSA signatures (7,856 and 17,088 bytes) also exceed the 6,000-byte limit of the Hashstone draft's leaf version 0xc2 (footnote 3), so neither fits that leaf.
+3. Sizes, signature / key as pushed. secp256k1 (64 / 32) and P-521 (132 / 66) from the Hashstone draft, `bitcoin-hashstone/bips` PR 4 at commit 621d3bb (2026-12-22); Waystone's own P-521 key is 131 / 67, the same weight here. SHRINCS from draft BIP 363, `bitcoin/bips` PR 2407 at commit 19e3902 (2026-12-18): 548 at k=1, 612 at k=5 and 5,777 stateless, with a 48-byte key pushed plain, as in the Hashstone draft. P-521 + SHRINCS (131 + 548 or 131 + 5,777 / 1 + 66 + 48) from Waystone's proposal text (2026-12-17) only: no BIP draft of it was found. No signature carries a `hash_type` byte, which both proposals make optional. The k rows are the k-th signature of an unbalanced tree (UXMSS), where the k-th signature sits at depth k, except a key's last one, which sits at depth k − 1. A balanced tree (BXMSS) signs at a fixed depth instead: 693 bytes at depth 10 (1,024 signatures). The other signers are in neither proposal: ML-DSA from FIPS 204 Table 2, SLH-DSA from FIPS 205 Table 2, Falcon-512 at its padded 666-byte signature from the Falcon round-3 spec, Table 3.3.
+4. (b) is ajtowns' hypothetical 1:6 example, not a proposal. It and (c) price post-quantum signatures only: secp256k1 and P-521 signatures stay at full weight in the witness, and a P-521 + SHRINCS signature is one item, priced whole. Signature bytes weigh 4/6 WU, their length prefixes and the keys 1 WU, rounded up once per transaction. The 32 WU per-input witness-style commitment of that example is left out, per sipa's -8 vB offset.
+5. (c) moves each post-quantum signature, with its length prefix, out of the witness into the pqdata area, which counts both; keys stay in the witness. As in (b), the 32 WU per-input commitment is left out. The 10,000,000-byte pqdata area per block is ajtowns' sizing, not a proposal. Max txs per block = min(4,000,000 / weight, 10,000,000 / pqdata bytes). The fee is not defined: no proposal prices pqdata. ajtowns also suggests a 100 kB per-transaction pqdata cap; every row here is under it.
 6. Max txs per block is rounded down and assumes a block of nothing but that row's transaction.
 ";
 
@@ -1077,6 +1128,10 @@ fn aggregate_json(
             )
         })
         .collect();
+    let assumptions: Vec<String> = aggregate_assumptions(sizes)
+        .iter()
+        .map(|a| json_string(a))
+        .collect();
     let blocks_field = if blocks {
         let rows: Vec<String> = result.blocks.iter().map(block_row_json).collect();
         format!(r#","blocks":[{}]"#, rows.join(","))
@@ -1084,8 +1139,9 @@ fn aggregate_json(
         String::new()
     };
     format!(
-        r#"{{"scheme":"{}","signature_sizes":{},"fee_rate":{},"counts":{{"parsed":{},"fully_mapped":{},"partially_mapped":{},"unmapped_inputs":{},"parse_errors":{}}},"baseline":{},"migrated":{migrated},"partially_mapped":{}{fee_field},"regimes":{regimes},"breakdown":[{}],"key_exposure":[{}]{blocks_field},"errors":[{}]}}"#,
+        r#"{{"scheme":"{}","post_quantum":{},"signature_sizes":{},"fee_rate":{},"counts":{{"parsed":{},"fully_mapped":{},"partially_mapped":{},"unmapped_inputs":{},"parse_errors":{}}},"baseline":{},"migrated":{migrated},"partially_mapped":{}{fee_field},"regimes":{regimes},"breakdown":[{}],"key_exposure":[{}]{blocks_field},"assumptions":[{}],"errors":[{}]}}"#,
         sizes.json_name(),
+        post_quantum_json(sizes.signature_sizes()),
         signature_sizes_json(sizes.signature_sizes()),
         fee_rate.map_or_else(|| "null".to_string(), |rate| rate.to_string()),
         counts.parsed,
@@ -1100,6 +1156,7 @@ fn aggregate_json(
         ),
         breakdown.join(","),
         exposure.join(","),
+        assumptions.join(","),
         errors.join(","),
     )
 }
@@ -1182,7 +1239,7 @@ fn blocks_table(blocks: &[BlockRow]) -> Vec<String> {
         "block hash",
         "txs",
         "today WU",
-        "post-quantum WU",
+        "migrated WU",
         "x limit",
     ])];
     for row in blocks {
@@ -1260,6 +1317,7 @@ fn sorted_breakdown(breakdown: &[BreakdownRow]) -> Vec<&BreakdownRow> {
 
 fn aggregate_human(result: &AggregateResult, sizes: Sizes, blocks: bool) -> String {
     let mut lines = vec![
+        format!("scheme: {}", sizes.label()),
         format!("transactions parsed: {}", result.counts.parsed),
         format!("fully mapped: {}", result.counts.fully_mapped),
         format!("partially mapped: {}", result.counts.partially_mapped),
@@ -1312,16 +1370,23 @@ fn aggregate_human(result: &AggregateResult, sizes: Sizes, blocks: bool) -> Stri
             lines.push(format!("- line {}: {}", error.line, error.message));
         }
     }
-    // Nothing else here names the sizes, so user-supplied ones say so. A
-    // Parameter set's own lines (Falcon-512's padding) are `migrate`'s to state.
-    if let Sizes::UserSupplied(_) = sizes {
-        lines.push("assumptions".to_string());
-        for assumption in sizes.assumptions() {
-            lines.push(format!("  - {assumption}"));
-        }
+    lines.push("assumptions".to_string());
+    for assumption in aggregate_assumptions(sizes) {
+        lines.push(format!("  - {assumption}"));
     }
     lines.join("\n")
 }
+
+/// What `aggregate` states: the lines about the sizes, then where to find the
+/// templates' own. Those are `migrate`'s to state, since they depend on each
+/// transaction's inputs.
+fn aggregate_assumptions(sizes: Sizes) -> Vec<String> {
+    let mut assumptions = sizes.assumptions();
+    assumptions.push(TEMPLATE_POINTER.to_string());
+    assumptions
+}
+
+const TEMPLATE_POINTER: &str = "how each spend type migrates is assumed too, such as pricing a contract as one leaf, which usually overstates one whose branches would be split into separate leaves: `pqweight migrate` states those assumptions for a transaction, and docs/migration-templates.md has every layout";
 
 /// The fully mapped transactions under each Pricing regime, with what (b)
 /// and (c) are and how blocks are counted.
@@ -1357,7 +1422,7 @@ fn regimes_table(regimes: Option<&[RegimeTotals; 3]>) -> Vec<String> {
     }
     lines.extend(aligned(&rows, "  "));
     lines.push(
-        "(b) weighs each PQ signature byte at 4/6 WU (ajtowns' 1:6 example); (c) moves PQ signatures to a separate 10,000,000-byte pqdata area outside the 4,000,000 WU limit (ajtowns' sizing), which no proposal prices. Neither is a proposal. blocks = max(WU / 4,000,000, pqdata bytes / 10,000,000)"
+        "(b) weighs each PQ signature byte at 4/6 WU (ajtowns' 1:6 example); (c) moves PQ signatures to a separate 10,000,000-byte pqdata area outside the 4,000,000 WU limit (ajtowns' sizing), which no proposal prices. Neither is a proposal, and both leave signatures that are not post-quantum at full weight. blocks = max(WU / 4,000,000, pqdata bytes / 10,000,000)"
             .to_string(),
     );
     lines
@@ -1368,10 +1433,7 @@ fn regimes_table(regimes: Option<&[RegimeTotals; 3]>) -> Vec<String> {
 fn breakdown_table(breakdown: &[BreakdownRow]) -> Vec<String> {
     let total_inputs: usize = breakdown.iter().map(|row| row.inputs).sum();
     let total_weight: u64 = breakdown.iter().map(|row| row.baseline_weight).sum();
-    let total_added: i64 = breakdown
-        .iter()
-        .filter_map(BreakdownRow::added_weight)
-        .sum();
+    let total_added = shareable_total(breakdown.iter().filter_map(BreakdownRow::added_weight));
     let sorted = sorted_breakdown(breakdown);
     let is_mapped = |row: &BreakdownRow| matches!(row.kind, BreakdownKind::Mapped(_));
 
@@ -1381,7 +1443,7 @@ fn breakdown_table(breakdown: &[BreakdownRow]) -> Vec<String> {
         "% inputs",
         "today WU",
         "% today",
-        "post-quantum WU",
+        "migrated WU",
         "added WU",
         "% added",
     ])];
@@ -1399,13 +1461,13 @@ fn breakdown_table(breakdown: &[BreakdownRow]) -> Vec<String> {
             row.migrated_weight.map_or_else(dash, grouped),
             row.added_weight().map_or_else(dash, grouped_signed),
             row.added_weight()
-                .map_or_else(dash, |weight| signed_percent(weight, total_added)),
+                .map_or_else(dash, |weight| added_share(weight, total_added)),
         ]);
     }
     let table = aligned(&rows, "  ");
 
     let mut lines = vec![
-        "by spend type (WU columns are Input weight; added = post-quantum - today)".to_string(),
+        "by spend type (WU columns are Input weight; added = migrated - today)".to_string(),
         table[0].clone(),
     ];
     for (heading, mapped) in [("mapped", true), ("unmapped", false)] {
@@ -1426,12 +1488,12 @@ fn breakdown_table(breakdown: &[BreakdownRow]) -> Vec<String> {
 
 /// One row per Key exposure, in the library's fixed order.
 fn exposure_table(exposure: &[ExposureRow]) -> Vec<String> {
-    let total_added: i64 = exposure.iter().map(ExposureRow::added_weight).sum();
+    let total_added = shareable_total(exposure.iter().map(ExposureRow::added_weight));
     let mut rows = vec![cells(&[
         "key exposure",
         "mapped",
         "today WU",
-        "post-quantum WU",
+        "migrated WU",
         "added WU",
         "% added",
         "unmapped",
@@ -1444,7 +1506,7 @@ fn exposure_table(exposure: &[ExposureRow]) -> Vec<String> {
             grouped(row.baseline_weight),
             grouped(row.migrated_weight),
             grouped_signed(row.added_weight()),
-            signed_percent(row.added_weight(), total_added),
+            added_share(row.added_weight(), total_added),
             grouped(row.unmapped_inputs as u64),
             grouped(row.unmapped_baseline_weight),
         ]);
@@ -1508,16 +1570,23 @@ fn grouped_signed(n: i64) -> String {
     if n < 0 { format!("-{digits}") } else { digits }
 }
 
-/// `part` as a percentage of `whole` to one decimal place, for signed values
-/// such as Added weight.
-fn signed_percent(part: i64, whole: i64) -> String {
-    if whole == 0 {
-        return "-".to_string();
+/// The total a table's Added weights are shares of, or `None` when shares would
+/// mislead: a row that shrinks cancels others out of the total, so the rest
+/// could come out over 100% or with the wrong sign.
+fn shareable_total(added: impl Iterator<Item = i64>) -> Option<u64> {
+    added
+        .map(|weight| u64::try_from(weight).ok())
+        .sum::<Option<u64>>()
+        .filter(|&total| total > 0)
+}
+
+/// `added` as a percentage of its table's [`shareable_total`], or "-" when
+/// there is none.
+fn added_share(added: i64, total: Option<u64>) -> String {
+    match (u64::try_from(added), total) {
+        (Ok(added), Some(total)) => percent(added, total),
+        _ => dash(),
     }
-    // Display only, as in `percent`.
-    #[allow(clippy::cast_precision_loss)]
-    let ratio = part as f64 / whole as f64;
-    format!("{:.1}%", ratio * 100.0)
 }
 
 /// `part` as a percentage of `whole` to one decimal place, such as `64.4%`.
@@ -1555,8 +1624,8 @@ fn unmapped_reason_name(reason: UnmappedReason) -> &'static str {
     }
 }
 
-/// Every parameter set `--scheme` accepts, in the order the error lists them.
-/// Names come from `scheme_name` only, so parsing and printing can't disagree.
+/// Every parameter set `--scheme` accepts, after the proposal signers. Names
+/// come from `scheme_name` only, so parsing and printing can't disagree.
 const PARAMETER_SETS: [ParameterSet; 6] = [
     ParameterSet::MlDsa44,
     ParameterSet::MlDsa65,
@@ -1566,17 +1635,24 @@ const PARAMETER_SETS: [ParameterSet; 6] = [
     ParameterSet::SlhDsa128f,
 ];
 
-/// Every SHRINCS signer `--scheme` accepts, after the Parameter sets. Names
-/// come from `shrincs_name` only.
-const SHRINCS_SIGNERS: [Shrincs; 3] =
-    [Shrincs::StatefulK1, Shrincs::StatefulK5, Shrincs::Stateless];
+/// Every proposal signer `--scheme` accepts, first in the comparison and in
+/// the error. Names come from `proposal_signer_name` only.
+const PROPOSAL_SIGNERS: [ProposalSigner; 7] = [
+    ProposalSigner::Secp256k1,
+    ProposalSigner::P521,
+    ProposalSigner::ShrincsK1,
+    ProposalSigner::ShrincsK5,
+    ProposalSigner::ShrincsStateless,
+    ProposalSigner::P521ShrincsK1,
+    ProposalSigner::P521ShrincsStateless,
+];
 
 /// Everything `--scheme` accepts, in the order the error lists them.
 fn schemes() -> impl Iterator<Item = Sizes> {
-    PARAMETER_SETS
+    PROPOSAL_SIGNERS
         .into_iter()
-        .map(Sizes::ParameterSet)
-        .chain(SHRINCS_SIGNERS.into_iter().map(Sizes::Shrincs))
+        .map(Sizes::Proposal)
+        .chain(PARAMETER_SETS.into_iter().map(Sizes::ParameterSet))
 }
 
 fn parse_scheme(scheme: &str) -> Result<Sizes, String> {
@@ -1601,11 +1677,15 @@ fn scheme_name(parameter_set: ParameterSet) -> &'static str {
     }
 }
 
-fn shrincs_name(shrincs: Shrincs) -> &'static str {
-    match shrincs {
-        Shrincs::StatefulK1 => "shrincs-k1",
-        Shrincs::StatefulK5 => "shrincs-k5",
-        Shrincs::Stateless => "shrincs-stateless",
+fn proposal_signer_name(signer: ProposalSigner) -> &'static str {
+    match signer {
+        ProposalSigner::Secp256k1 => "secp256k1",
+        ProposalSigner::P521 => "p521",
+        ProposalSigner::ShrincsK1 => "shrincs-k1",
+        ProposalSigner::ShrincsK5 => "shrincs-k5",
+        ProposalSigner::ShrincsStateless => "shrincs-stateless",
+        ProposalSigner::P521ShrincsK1 => "p521-shrincs-k1",
+        ProposalSigner::P521ShrincsStateless => "p521-shrincs-stateless",
     }
 }
 
@@ -1642,7 +1722,7 @@ fn migrate_human(
     fee_rate: Option<FeeRate>,
 ) -> String {
     let migrated = migration.migrated.as_ref();
-    // (rate, fee today, post-quantum fee if there's a migrated total).
+    // (rate, fee today, migrated fee if there's a migrated total).
     let fees = fee_rate.map(|rate| {
         (
             rate,
@@ -1653,26 +1733,26 @@ fn migrate_human(
 
     let mut lines = vec![migrate_summary(baseline, migration, sizes, fees)];
 
-    // Today vs post-quantum; "-" where there's no migrated total.
-    let pq = |value: Option<u64>| value.map_or_else(dash, grouped);
+    // Today vs migrated; "-" where there's no migrated total.
+    let shown = |value: Option<u64>| value.map_or_else(dash, grouped);
     let mut rows = vec![
-        cells(&["", "today", "post-quantum"]),
+        cells(&["", "today", "migrated"]),
         vec![
             "weight (WU)".to_string(),
             grouped(baseline.weight),
-            pq(migrated.map(|total| total.weight)),
+            shown(migrated.map(|total| total.weight)),
         ],
         vec![
             "vsize (vB)".to_string(),
             grouped(baseline.vsize),
-            pq(migrated.map(|total| total.vsize)),
+            shown(migrated.map(|total| total.vsize)),
         ],
     ];
-    if let Some((rate, baseline_fee, pq_fee)) = fees {
+    if let Some((rate, baseline_fee, migrated_fee)) = fees {
         rows.push(vec![
             format!("fee (sat, {rate} sat/vB)"),
             grouped(baseline_fee),
-            pq(pq_fee),
+            shown(migrated_fee),
         ]);
     }
     lines.push(String::new());
@@ -1723,7 +1803,7 @@ fn unmapped_notes(reasons: &[UnmappedReason]) -> Vec<String> {
 fn unmapped_note(reason: UnmappedReason) -> Option<&'static str> {
     match reason {
         UnmappedReason::P2pk => Some(
-            "the output holds the raw ECDSA public key, so there's no hash to swap for a PQ key. \
+            "no template covers it, because neither mainnet Coverage sample has one. \
              Before a soft fork disables ECDSA the spend is unchanged (nothing added); after it, \
              the coin can't be spent without a rescue mechanism nobody has specified. \
              `pqweight move-cost` measures moving these coins to PQ outputs first.",
@@ -1748,7 +1828,7 @@ fn migrate_summary(
             .filter(|input| matches!(input, InputResult::Unmapped { .. }))
             .count();
         return format!(
-            "{scheme}: no post-quantum total, {unmapped} of {} inputs unmapped",
+            "{scheme}: no migrated total, {unmapped} of {} inputs unmapped",
             migration.inputs.len()
         );
     };
@@ -1756,10 +1836,10 @@ fn migrate_summary(
         "{scheme}: {} the weight",
         times(total.weight, baseline.weight)
     );
-    if let Some((_, baseline_fee, Some(pq_fee))) = fees
+    if let Some((_, baseline_fee, Some(migrated_fee))) = fees
         && baseline_fee > 0
     {
-        let _ = write!(summary, ", {} the fee", times(pq_fee, baseline_fee));
+        let _ = write!(summary, ", {} the fee", times(migrated_fee, baseline_fee));
     }
     summary
 }
@@ -1886,10 +1966,10 @@ fn migrate_json(
     let fee_field = match (fee_rate, &migration.migrated) {
         (Some(rate), Some(total)) => {
             let baseline_fee = fee(baseline.vsize, rate);
-            let pq_fee = fee(total.vsize, rate);
+            let migrated_fee = fee(total.vsize, rate);
             format!(
-                r#","fee":{{"baseline":{baseline_fee},"pq":{pq_fee},"difference":{}}}"#,
-                pq_fee.abs_diff(baseline_fee)
+                r#","fee":{{"baseline":{baseline_fee},"pq":{migrated_fee},"difference":{}}}"#,
+                i128::from(migrated_fee) - i128::from(baseline_fee)
             )
         }
         _ => String::new(),
@@ -1914,13 +1994,24 @@ fn migrate_json(
 
     let line_field = line.map_or_else(String::new, |line| format!(r#""line":{line},"#));
     format!(
-        r#"{{{line_field}"scheme":"{}","signature_sizes":{},"inputs":[{}],"baseline":{},"migrated":{migrated},"regimes":{regimes},"exceeds_relay_limit":{exceeds_relay_limit},"assumptions":[{}]{fee_field}}}"#,
+        r#"{{{line_field}"scheme":"{}","post_quantum":{},"signature_sizes":{},"inputs":[{}],"baseline":{},"migrated":{migrated},"regimes":{regimes},"exceeds_relay_limit":{exceeds_relay_limit},"assumptions":[{}]{fee_field}}}"#,
         sizes.json_name(),
+        post_quantum_json(sizes.signature_sizes()),
         signature_sizes_json(sizes.signature_sizes()),
         inputs.join(","),
         weight_json(baseline),
         assumptions.join(","),
     )
+}
+
+/// Whether these signatures are post-quantum, `null` for user-supplied sizes:
+/// the tool can't know.
+fn post_quantum_json(sizes: SignatureSizes) -> &'static str {
+    match sizes.post_quantum {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "null",
+    }
 }
 
 /// `{"signature":N,"public_key":M}`, as every `migrate --json` and

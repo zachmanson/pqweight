@@ -1,7 +1,7 @@
-//! Models a transaction's spends under post-quantum signatures.
+//! Models a transaction's spends under new signature types, post-quantum or not.
 //!
-//! Bitcoin has no PQ opcode, so every number here comes from a **Migration
-//! template**: a stated assumption about what a PQ witness would contain
+//! Bitcoin has no opcode for them, so every number here comes from a **Migration
+//! template**: a stated assumption about what the migrated witness would contain
 //! (see ADR-0002).
 
 use crate::parser::{self, ParsedInput};
@@ -66,32 +66,36 @@ impl ParameterSet {
         SignatureSizes {
             signature: self.signature_size(),
             public_key: self.public_key_size(),
+            post_quantum: Some(true),
         }
     }
 
     /// The stated assumptions that come with this Parameter set's sizes, to
-    /// pass to [`migrate`] alongside [`ParameterSet::sizes`]. Only Falcon-512
-    /// has one: its padded signature size (ADR-0002).
+    /// pass to [`migrate`] alongside [`ParameterSet::sizes`]: their source and,
+    /// for Falcon-512, its padded signature size (ADR-0002).
     #[must_use]
     pub fn assumptions(self) -> Vec<String> {
         match self {
+            Self::MlDsa44 | Self::MlDsa65 | Self::MlDsa87 => {
+                vec!["ML-DSA sizes are from FIPS 204 Table 2".to_string()]
+            }
             Self::Falcon512 => vec![
+                "Falcon-512 sizes are from the Falcon round-3 spec, Table 3.3".to_string(),
                 "Falcon-512 signatures are padded to a fixed 666 bytes; real signatures are variable-length"
                     .to_string(),
             ],
-            Self::MlDsa44
-            | Self::MlDsa65
-            | Self::MlDsa87
-            | Self::SlhDsa128s
-            | Self::SlhDsa128f => Vec::new(),
+            Self::SlhDsa128s | Self::SlhDsa128f => {
+                vec!["SLH-DSA sizes are from FIPS 205 Table 2".to_string()]
+            }
         }
     }
 }
 
 /// **Signature sizes**: the two numbers a Migration template needs from a
-/// signer. A [`ParameterSet`] has cited ones ([`ParameterSet::sizes`]);
-/// user-supplied ones come from no spec and must be stated as such in the
-/// assumptions passed with them to [`migrate`].
+/// signer, and whether its signatures are post-quantum. A [`ParameterSet`] and
+/// a [`ProposalSigner`](crate::ProposalSigner) have cited ones; user-supplied
+/// ones come from no spec and must be stated as such in the assumptions passed
+/// with them to [`migrate`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SignatureSizes {
     /// Signature size in bytes. One fixed size per run, so a variable-length
@@ -99,6 +103,17 @@ pub struct SignatureSizes {
     pub signature: u64,
     /// Public key size in bytes, as pushed on-chain.
     pub public_key: u64,
+    /// Whether the signature has a post-quantum part. `None` when nothing says
+    /// (user-supplied sizes), which the Pricing regimes treat as post-quantum.
+    pub post_quantum: Option<bool>,
+}
+
+impl SignatureSizes {
+    /// Whether the hypothetical **Pricing regimes** reprice these signatures:
+    /// all but the ones known not to be post-quantum.
+    pub(crate) fn is_repriced(self) -> bool {
+        self.post_quantum != Some(false)
+    }
 }
 
 /// **Key exposure**: where an input's public key sat before this spend, as
@@ -134,15 +149,17 @@ pub enum BaselineSpendType {
     /// signature, nothing to migrate.
     Coinbase,
     /// Empty scriptSig, witness `[dummy, m signatures, OP_CHECKMULTISIG script]`.
+    /// Migrates to a P2MR leaf that checks each key with `OP_CHECKSIG` or
+    /// `OP_CHECKSIGADD` (see [`multisig_witness_size`]).
     P2wshMultisig(MultisigThreshold),
     /// scriptSig is one push of `0020<32-byte script hash>`, witness as for
-    /// P2WSH multisig.
+    /// P2WSH multisig. Migrates as [`Self::P2wshMultisig`] does.
     P2shP2wshMultisig(MultisigThreshold),
     /// Empty witness, scriptSig of pushes `[OP_0, m signatures, redeem script]`.
-    /// Migrates to a witness-carried script with an empty scriptSig.
+    /// Migrates as [`Self::P2wshMultisig`] does.
     P2shMultisig(MultisigThreshold),
     /// Empty scriptSig, witness `[stack items, leaf, control block]` whose leaf
-    /// is a **Single-key leaf**. Migrates to a PQ key in the leaf, a PQ
+    /// is a **Single-key leaf**. Migrates to a new key in the leaf, a new
     /// signature in place of the Schnorr one (if any), and a control block
     /// without the internal key (see [`leaf_spend`]).
     P2trScriptPathSingleKey,
@@ -150,8 +167,9 @@ pub enum BaselineSpendType {
     /// leaf**: every key in it and every signature on the stack are swapped.
     P2trScriptPathMultiKey,
     /// Empty scriptSig, witness `[stack items, script]` whose script is a
-    /// **Contract script**. Migrates by swapping every key and signature for a
-    /// PQ one and keeping every other byte (see [`contract_spend`]).
+    /// **Contract script**. Migrates to one P2MR leaf holding the same script,
+    /// with every key and signature swapped for a new one and every other byte
+    /// kept (see [`contract_spend`]).
     P2wshContract,
     /// scriptSig is one push of `0020<32-byte script hash>`, witness as for a
     /// P2WSH contract.
@@ -163,6 +181,15 @@ impl BaselineSpendType {
     #[must_use]
     pub fn is_no_op(self) -> bool {
         matches!(self, Self::PayToAnchor | Self::Coinbase)
+    }
+
+    /// Whether this is a single-signature spend of a plain address, which
+    /// migrates to a depth-1 P2MR leaf spend (see [`p2mr_leaf_witness_size`]).
+    fn is_wallet_spend(self) -> bool {
+        matches!(
+            self,
+            Self::P2wpkh | Self::P2shP2wpkh | Self::P2pkh | Self::P2trKeyPath
+        )
     }
 
     /// Whether this is a P2WSH or P2SH-P2WSH spend of a **Contract script**.
@@ -336,11 +363,11 @@ pub struct Migration {
     /// limit. This is policy, not consensus (ADR-0002). `None` when there is
     /// no migrated total to check.
     pub exceeds_relay_limit: Option<bool>,
-    /// The stated facts this migration relies on (ADR-0002): Bitcoin has no PQ
-    /// opcode, so every template is an assumption, not an enforced rule.
+    /// The stated facts this migration relies on (ADR-0002): Bitcoin has no
+    /// opcode for these signatures, so every template is an assumption, not an enforced rule.
     pub assumptions: Vec<String>,
     /// What the migrated transaction's PQ signatures take up, for
-    /// [`Migration::regime_weight`].
+    /// [`Migration::regime_weight`]. Zero for a signer that isn't post-quantum.
     pq_signatures: PqSignatures,
 }
 
@@ -358,29 +385,34 @@ impl Migration {
 pub const RELAY_WEIGHT_LIMIT: u64 = 400_000;
 
 /// Assumptions every migration makes, regardless of Signature sizes.
-const BASE_ASSUMPTIONS: [&str; 3] = [
-    "PQ outputs commit to a hash of the public key, as today's outputs do",
+const BASE_ASSUMPTIONS: [&str; 2] = [
     "the 520-byte stack element limit (witness items and pushes inside a script) and sigop accounting are changed by a soft fork",
     "outputs are unchanged by migration",
 ];
 
-/// Assumptions stated when any input is a multisig spend.
-const MULTISIG_ASSUMPTIONS: [&str; 2] = [
-    "the 10,000-byte script size limit and witnessScript standardness limits (3,600 bytes, 100 stack items) are raised by a soft fork",
-    "PQ multisig keeps today's OP_CHECKMULTISIG layout, including its dummy element, with every public key in the script",
-];
+/// Assumption stated when any input is a wallet spend: P2WPKH, P2SH-P2WPKH,
+/// P2PKH or P2TR key-path (new-key-types spec, decision 3).
+const WALLET_SPEND_ASSUMPTION: &str = "P2WPKH, P2SH-P2WPKH, P2PKH and P2TR key-path spends migrate to a P2MR leaf spend (BIP 360): empty scriptSig, witness of the signature, a leaf that pushes the key before OP_CHECKSIG, and a 33-byte control block; the leaf is at depth one because a realistic output has a second, fallback leaf";
+
+/// Assumption stated when any input is a multisig spend (new-key-types spec,
+/// decisions 11 and 12).
+const MULTISIG_ASSUMPTION: &str = "P2WSH, P2SH-P2WSH and P2SH multisig spends migrate to a depth-one P2MR leaf spend (BIP 360) with an empty scriptSig: the leaf checks its keys with OP_CHECKSIG, then OP_CHECKSIGADD, and compares the count with OP_NUMEQUAL, and each key that doesn't sign takes an empty witness item";
+
+/// Assumption stated when any input is a P2WSH or P2SH-P2WSH contract spend
+/// (new-key-types spec, decisions 11 and 13).
+const CONTRACT_LEAF_ASSUMPTION: &str = "P2WSH and P2SH-P2WSH contract spends migrate to a depth-one P2MR leaf spend (BIP 360) with an empty scriptSig; the whole script stays one leaf, which usually overstates a contract whose branches would be split into separate leaves";
+
+/// Assumption stated when any contract script uses `OP_CHECKMULTISIG(VERIFY)`
+/// (new-key-types spec, decision 14).
+const CONTRACT_CHECKMULTISIG_ASSUMPTION: &str = "OP_CHECKMULTISIG inside a contract is carried as it is, dummy element included; it stands in for the OP_CHECKSIGADD form, since tapscript disables it";
 
 /// Assumption stated when any input is a P2WSH or P2SH-P2WSH contract spend
 /// (ticket 06, decision 10): how the template reads a **Contract script**.
 const CONTRACT_ASSUMPTION: &str = "in a P2WSH contract, every key-shaped push (33 bytes starting 02 or 03, or 65 bytes starting 04) is a public key and every strict-DER stack item is a signature; all other bytes are carried unchanged";
 
-/// Assumption stated when any input is a legacy P2SH multisig spend.
-const P2SH_MULTISIG_ASSUMPTION: &str =
-    "P2SH multisig spends migrate to a witness-carried script with an empty scriptSig";
-
 /// Assumption stated when any input is a P2TR script-path single-key or
-/// multi-key spend (ticket 05, decision 1; depth-one rule from weight-table ticket 01).
-const P2TR_SCRIPT_PATH_ASSUMPTION: &str = "migrated script-path outputs commit to the script tree's Merkle root directly (no internal key, no key path, as in BIP-360); the control block is the leaf-version byte plus the Merkle path, and a depth-zero leaf gains one 32-byte sibling hash because BIP 360 0.12.0 makes depth-zero trees anyone-can-spend";
+/// multi-key spend (ticket 05, decision 1; depth-zero rule from new-key-types ticket 01).
+const P2TR_SCRIPT_PATH_ASSUMPTION: &str = "migrated script-path outputs commit to the script tree's Merkle root directly (no internal key, no key path, as in BIP-360); the control block is the leaf-version byte plus the Merkle path, and a single-leaf tree stays at depth zero (BIP 360 0.13.0 executes its leaf normally, but says policy may discourage such spends)";
 
 /// Assumption stated when any input is a P2TR script-path single-key or
 /// multi-key spend (ticket 09, decision 10): how the template reads a leaf.
@@ -405,17 +437,11 @@ fn assumptions(
             InputResult::Unmapped { .. } => None,
         })
     };
-    let [script_limits, checkmultisig_layout] = MULTISIG_ASSUMPTIONS;
-    let is_multisig = spend_types().any(|spend_type| spend_type.threshold().is_some());
-    let is_contract = spend_types().any(BaselineSpendType::is_contract);
-    if is_multisig || is_contract {
-        assumptions.push(script_limits.to_string());
+    if spend_types().any(BaselineSpendType::is_wallet_spend) {
+        assumptions.push(WALLET_SPEND_ASSUMPTION.to_string());
     }
-    if is_multisig || contract_uses_checkmultisig {
-        assumptions.push(checkmultisig_layout.to_string());
-    }
-    if spend_types().any(|spend_type| matches!(spend_type, BaselineSpendType::P2shMultisig(_))) {
-        assumptions.push(P2SH_MULTISIG_ASSUMPTION.to_string());
+    if spend_types().any(|spend_type| spend_type.threshold().is_some()) {
+        assumptions.push(MULTISIG_ASSUMPTION.to_string());
     }
     if spend_types().any(|spend_type| {
         matches!(
@@ -426,8 +452,12 @@ fn assumptions(
         assumptions.push(P2TR_SCRIPT_PATH_ASSUMPTION.to_string());
         assumptions.push(P2TR_LEAF_ASSUMPTION.to_string());
     }
-    if is_contract {
+    if spend_types().any(BaselineSpendType::is_contract) {
+        assumptions.push(CONTRACT_LEAF_ASSUMPTION.to_string());
         assumptions.push(CONTRACT_ASSUMPTION.to_string());
+    }
+    if contract_uses_checkmultisig {
+        assumptions.push(CONTRACT_CHECKMULTISIG_ASSUMPTION.to_string());
     }
     assumptions
 }
@@ -435,7 +465,7 @@ fn assumptions(
 /// Segwit marker and flag.
 const MARKER_AND_FLAG_SIZE: u64 = 2;
 
-/// Migrates every input of a raw serialized transaction to PQ signatures of
+/// Migrates every input of a raw serialized transaction to signatures of
 /// the given **Signature sizes**. `sizes_assumptions` are the stated facts
 /// that come with those sizes (such as [`ParameterSet::assumptions`]); they
 /// go in [`Migration::assumptions`] after the base assumptions.
@@ -468,7 +498,7 @@ pub fn migrate(
         })
         .collect();
     // The migrated transaction has a witness section if the original did, or if
-    // any input gains a PQ witness. Then every input needs at least an item
+    // any input gains a migrated witness. Then every input needs at least an item
     // count; otherwise (only no-op inputs, all legacy) it stays legacy.
     let migrated_is_segwit = tx.inputs.iter().any(|input| input.witness.is_some())
         || spend_types
@@ -490,7 +520,7 @@ pub fn migrate(
                 };
                 migrated_input_stripped_size += non_witness_size;
                 migrated_witness_total += witness_size;
-                if migrated_is_segwit {
+                if migrated_is_segwit && sizes.is_repriced() {
                     let (signatures, items) = migrated_signatures(spend_type, input);
                     let signature = sizes.signature;
                     let item = compact_size_len(signature) + signature;
@@ -550,7 +580,7 @@ pub fn migrate(
     })
 }
 
-/// How many PQ signatures a mapped input's migrated witness holds, and how
+/// How many new signatures a mapped input's migrated witness holds, and how
 /// many items that witness has in all. Mirrors [`migrated_witness_size`]: a
 /// template added or changed there must change here too (the Second
 /// calculation's regime check catches a mismatch).
@@ -560,13 +590,13 @@ fn migrated_signatures(spend_type: BaselineSpendType, input: &ParsedInput<'_>) -
         BaselineSpendType::P2wpkh
         | BaselineSpendType::P2trKeyPath
         | BaselineSpendType::P2shP2wpkh
-        | BaselineSpendType::P2pkh => (1, 2),
+        | BaselineSpendType::P2pkh => (1, 3),
         BaselineSpendType::PayToAnchor | BaselineSpendType::Coinbase => (0, witness.len() as u64),
         BaselineSpendType::P2wshMultisig(threshold)
         | BaselineSpendType::P2shP2wshMultisig(threshold)
         | BaselineSpendType::P2shMultisig(threshold) => {
-            let m = u64::from(threshold.m);
-            (m, m + 2)
+            // One item per key, signed or empty, then the leaf and control block.
+            (u64::from(threshold.m), u64::from(threshold.n) + 2)
         }
         BaselineSpendType::P2trScriptPathSingleKey | BaselineSpendType::P2trScriptPathMultiKey => {
             let spend = leaf_spend(witness).expect("classified as a leaf spend");
@@ -579,7 +609,7 @@ fn migrated_signatures(spend_type: BaselineSpendType, input: &ParsedInput<'_>) -
                 .iter()
                 .filter(|stack_item| is_strict_der_signature(stack_item))
                 .count();
-            (signatures as u64, spend.stack.len() as u64 + 1)
+            (signatures as u64, spend.stack.len() as u64 + 2)
         }
     }
 }
@@ -590,29 +620,29 @@ fn is_null_outpoint(input: &ParsedInput<'_>) -> bool {
     txid.iter().all(|&byte| byte == 0) && index == [0xff; 4]
 }
 
-/// The scriptSig a template leaves after migration: empty for the witness-only
-/// templates, unchanged for P2SH-P2WPKH, which still needs a scriptSig that
-/// hashes to its P2SH output, and for a coinbase, which has nothing to migrate.
+/// The scriptSig a template leaves after migration: empty for every spend but a
+/// coinbase, which has nothing to migrate. P2MR is a native witness program, so
+/// the P2SH-wrapped spends lose their redeem script push.
 fn migrated_script_sig(spend_type: BaselineSpendType, original: &[u8]) -> &[u8] {
     match spend_type {
         BaselineSpendType::P2wpkh
         | BaselineSpendType::P2trKeyPath
+        | BaselineSpendType::P2shP2wpkh
         | BaselineSpendType::P2pkh
         | BaselineSpendType::PayToAnchor
         | BaselineSpendType::P2wshMultisig(_)
+        | BaselineSpendType::P2shP2wshMultisig(_)
         | BaselineSpendType::P2shMultisig(_)
         | BaselineSpendType::P2trScriptPathSingleKey
         | BaselineSpendType::P2trScriptPathMultiKey
-        | BaselineSpendType::P2wshContract => &[],
-        BaselineSpendType::P2shP2wpkh
-        | BaselineSpendType::P2shP2wshMultisig(_)
-        | BaselineSpendType::P2shP2wshContract
-        | BaselineSpendType::Coinbase => original,
+        | BaselineSpendType::P2wshContract
+        | BaselineSpendType::P2shP2wshContract => &[],
+        BaselineSpendType::Coinbase => original,
     }
 }
 
 /// Bytes of the migrated witness for a mapped input in a migrated transaction
-/// that has a witness section: the PQ template for every spend type but the
+/// that has a witness section: the migrated template for every spend type but the
 /// no-op ones, which keep the witness they have (an empty one if they had
 /// none). [`migrated_signatures`] repeats this match for the Pricing regimes:
 /// keep the two in step.
@@ -625,7 +655,7 @@ fn migrated_witness_size(
         BaselineSpendType::P2wpkh
         | BaselineSpendType::P2trKeyPath
         | BaselineSpendType::P2shP2wpkh
-        | BaselineSpendType::P2pkh => template_witness_size(sizes),
+        | BaselineSpendType::P2pkh => p2mr_leaf_witness_size(sizes),
         BaselineSpendType::PayToAnchor | BaselineSpendType::Coinbase => {
             witness_size(input.witness.as_deref().unwrap_or(&[]))
         }
@@ -822,21 +852,19 @@ impl LeafSpend<'_> {
     }
 
     /// Bytes of the migrated witness `[stack items, leaf, control block]`: each
-    /// signature becomes a PQ signature, each of the leaf's 32-byte key pushes
-    /// becomes a PQ key push, and the control block drops the internal key,
-    /// keeping the leaf-version byte and the Merkle path (at least one hash:
-    /// depth 1 is the shallowest valid P2MR spend). Every other byte is
-    /// unchanged.
+    /// signature becomes a new signature, each of the leaf's 32-byte key pushes
+    /// becomes a new key push, and the control block drops the internal key,
+    /// keeping the leaf-version byte and the Merkle path (empty for a
+    /// single-leaf tree). Every other byte is unchanged.
     fn migrated_witness_size(&self, sizes: SignatureSizes) -> u64 {
-        let item = |len: u64| compact_size_len(len) + len;
         let stack: u64 = self
             .stack
             .iter()
             .map(|stack_item| {
                 if is_schnorr_signature(stack_item) {
-                    item(sizes.signature)
+                    item_size(sizes.signature)
                 } else {
-                    item(stack_item.len() as u64)
+                    item_size(stack_item.len() as u64)
                 }
             })
             .sum();
@@ -844,11 +872,9 @@ impl LeafSpend<'_> {
         let keys = self.keys as u64;
         let leaf = self.leaf.len() as u64 - keys * (1 + 32)
             + keys * (push_opcode_len(public_key) + public_key);
-        // BIP 360 0.12.0 makes a depth-zero P2MR tree anyone-can-spend, so a
-        // depth-zero leaf migrates to depth 1: one 32-byte sibling hash.
-        let control_block = 1 + 32 * self.merkle_path_hashes.max(1) as u64;
+        let control_block = 1 + 32 * self.merkle_path_hashes as u64;
         let item_count = compact_size_len(self.stack.len() as u64 + 2);
-        item_count + stack + item(leaf) + item(control_block)
+        item_count + stack + item_size(leaf) + item_size(control_block)
     }
 }
 
@@ -979,8 +1005,8 @@ struct ContractSpend<'a> {
 
 impl ContractSpend<'_> {
     /// Whether the script contains `OP_CHECKMULTISIG` or
-    /// `OP_CHECKMULTISIGVERIFY`, so the migration relies on PQ keeping that
-    /// opcode's layout.
+    /// `OP_CHECKMULTISIGVERIFY`, which tapscript disables, so the migration
+    /// states that it stands in for `OP_CHECKSIGADD`.
     fn uses_checkmultisig(&self) -> bool {
         read_script_elements(self.script).is_some_and(|ops| {
             ops.iter().any(|op| {
@@ -992,22 +1018,22 @@ impl ContractSpend<'_> {
         })
     }
 
-    /// Bytes of the migrated witness `[stack items, script]`: every signature
-    /// becomes a PQ signature, every public key (on the stack or pushed in the
-    /// script) a PQ public key. Every other byte is unchanged.
+    /// Bytes of the migrated witness, a depth-1 P2MR leaf spend `[stack items,
+    /// script, control block]`: every signature becomes a new signature, every
+    /// public key (on the stack or pushed in the script) a new public key. Every
+    /// other byte is unchanged, and the whole script is one leaf.
     fn migrated_witness_size(&self, sizes: SignatureSizes) -> u64 {
-        let item = |len: u64| compact_size_len(len) + len;
         let public_key = sizes.public_key;
         let stack: u64 = self
             .stack
             .iter()
             .map(|stack_item| {
                 if is_strict_der_signature(stack_item) {
-                    item(sizes.signature)
+                    item_size(sizes.signature)
                 } else if is_public_key(stack_item) {
-                    item(public_key)
+                    item_size(public_key)
                 } else {
-                    item(stack_item.len() as u64)
+                    item_size(stack_item.len() as u64)
                 }
             })
             .sum();
@@ -1018,8 +1044,8 @@ impl ContractSpend<'_> {
                 .map(|key| 1 + key.len() as u64)
                 .sum::<u64>()
             + script_keys.len() as u64 * (push_opcode_len(public_key) + public_key);
-        let item_count = compact_size_len(self.stack.len() as u64 + 1);
-        item_count + stack + item(script)
+        let item_count = compact_size_len(self.stack.len() as u64 + 2);
+        item_count + stack + item_size(script) + item_size(DEPTH_ONE_CONTROL_BLOCK)
     }
 }
 
@@ -1280,24 +1306,21 @@ fn script_number_len(value: u8) -> u64 {
     if value <= 16 { 1 } else { 2 }
 }
 
-/// Bytes of the literal-swap multisig template witness
-/// `[dummy, m PQ signatures, OP_m <n PQ keys> OP_n OP_CHECKMULTISIG]`: the item
-/// count plus each item with its compact-size length prefix.
+/// Bytes of the multisig template witness, a depth-1 P2MR leaf spend
+/// `[m signatures, n - m empty items, leaf, control block]`: the item count plus
+/// each item with its compact-size length prefix. The leaf is `<key> OP_CHECKSIG`,
+/// `<key> OP_CHECKSIGADD` for each other key, then `OP_m OP_NUMEQUAL`.
 fn multisig_witness_size(threshold: MultisigThreshold, sizes: SignatureSizes) -> u64 {
     let m = u64::from(threshold.m);
     let n = u64::from(threshold.n);
-    let signature = sizes.signature;
     let public_key = sizes.public_key;
 
-    let item_count = compact_size_len(m + 2);
-    let dummy = 1;
-    let signatures = m * (compact_size_len(signature) + signature);
-    let script_len = script_number_len(threshold.m)
-        + n * (push_opcode_len(public_key) + public_key)
-        + script_number_len(threshold.n)
-        + 1;
-    let script = compact_size_len(script_len) + script_len;
-    item_count + dummy + signatures + script
+    let item_count = compact_size_len(n + 2);
+    let signatures = m * item_size(sizes.signature);
+    let empty_items = (n - m) * item_size(0);
+    let leaf =
+        n * (push_opcode_len(public_key) + public_key + 1) + script_number_len(threshold.m) + 1;
+    item_count + signatures + empty_items + item_size(leaf) + item_size(DEPTH_ONE_CONTROL_BLOCK)
 }
 
 /// Bytes of the opcode that pushes `len` bytes inside a script: a direct push up
@@ -1321,12 +1344,16 @@ fn is_p2sh_p2wsh_redeem_script_push(script_sig: &[u8]) -> bool {
     *push_len == 0x22 && hash.len() == 32
 }
 
-/// Bytes of the template witness `[pq_signature, pq_pubkey]`: the item count plus
-/// each item with its compact-size length prefix.
-fn template_witness_size(sizes: SignatureSizes) -> u64 {
-    let signature = sizes.signature;
-    let public_key = sizes.public_key;
-    1 + compact_size_len(signature) + signature + compact_size_len(public_key) + public_key
+/// Bytes of a depth-1 P2MR leaf's control block: the control byte plus one
+/// 32-byte sibling hash.
+const DEPTH_ONE_CONTROL_BLOCK: u64 = 1 + 32;
+
+/// Bytes of a depth-1 P2MR leaf spend's witness, `[signature, <push key>
+/// OP_CHECKSIG, control block]`: the item count plus each item with its
+/// compact-size length prefix. The wallet spends' template and every `table` row.
+pub(crate) fn p2mr_leaf_witness_size(sizes: SignatureSizes) -> u64 {
+    let leaf = push_opcode_len(sizes.public_key) + sizes.public_key + 1;
+    1 + item_size(sizes.signature) + item_size(leaf) + item_size(DEPTH_ONE_CONTROL_BLOCK)
 }
 
 /// Non-witness bytes of an input given its scriptSig: outpoint 36, length prefix
@@ -1336,12 +1363,15 @@ fn input_stripped_size(script_sig: &[u8]) -> u64 {
     36 + compact_size_len(script_len) + script_len + 4
 }
 
+/// Bytes of a witness item of `len` bytes, with its compact-size length prefix.
+fn item_size(len: u64) -> u64 {
+    compact_size_len(len) + len
+}
+
 /// Serialized bytes of a witness: its item count, then each item with its
 /// length prefix.
 fn witness_size(witness: &[&[u8]]) -> u64 {
-    let items = witness
-        .iter()
-        .map(|item| compact_size_len(item.len() as u64) + item.len() as u64);
+    let items = witness.iter().map(|item| item_size(item.len() as u64));
     compact_size_len(witness.len() as u64) + items.sum::<u64>()
 }
 

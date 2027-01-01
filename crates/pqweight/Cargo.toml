@@ -1,6 +1,6 @@
 [package]
 name = "pqweight"
-description = "Bitcoin transaction weight, and how it changes under post-quantum signatures"
+description = "Bitcoin transaction weight, and how it changes under new signature types"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,8 +11,12 @@ workspace = true
 
 [dev-dependencies]
 bitcoin = "0.32.102"
+fn-dsa = "0.4.0"
+ml-dsa = "0.1.3"
 proptest = "1.11.0"
 serde_json = "1"
+shrincs = "0.2.0"
+slh-dsa = "0.2.0"
 
 [dependencies]
 sha2 = "0.11.0"
