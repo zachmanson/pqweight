@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: done
 
 # Custom Signature sizes: `--sig-bytes` / `--pk-bytes`
 

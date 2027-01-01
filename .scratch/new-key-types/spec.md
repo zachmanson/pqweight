@@ -1,4 +1,4 @@
-Status: ready-for-agent
+Status: done (2027-01-01, PR #4; optional cleanup left in ticket 06)
 
 # New key types: model what the current P2MR proposals would cost
 
